@@ -23,13 +23,15 @@ type GamesViewProps = {
   onOpenPlayer: (name: string) => void;
   cashFooter?: (session: Session) => React.ReactNode;
   tournamentFooter?: (event: TournamentEvent) => React.ReactNode;
+  /** The month filter, shown under the game type switch. */
+  filters?: React.ReactNode;
 };
 
 function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
-    <div className="soft-shadow rounded-2xl border border-border bg-card p-4">
+    <div className="soft-shadow min-w-[9.5rem] shrink-0 snap-start rounded-2xl border border-border bg-card p-3 sm:min-w-0 sm:p-4">
       <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label}</p>
-      <p className="mt-2 font-mono text-xl font-semibold">{value}</p>
+      <p className="mt-1.5 font-mono text-lg font-semibold sm:mt-2 sm:text-xl">{value}</p>
       {detail && <p className="mt-1 text-[11px] text-muted-foreground">{detail}</p>}
     </div>
   );
@@ -64,7 +66,7 @@ function AllGames(props: GamesViewProps) {
 
   return (
     <section data-testid="section-all-games" className="space-y-4">
-      <div data-testid="summary-all-games" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div data-testid="summary-all-games" className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4">
         <Tile label="Games" value={String(items.length)} detail={`${props.cashSessions.length} cash · ${props.tournaments.length} tournaments`} />
         <Tile label="Cash buy-ins" value={formatCurrency(totals.cashPot)} detail="Across cash games" />
         <Tile label="Tournament pools" value={formatCurrency(totals.tournamentPot)} detail="Everything collected" />
@@ -168,7 +170,7 @@ export function GamesView(props: GamesViewProps) {
       />
       {notice && <p data-testid="status-games-notice" className="rounded-xl border border-border bg-card px-4 py-3 text-sm">{notice}</p>}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div role="group" aria-label="Game type" className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-secondary/55 p-1">
+        <div role="group" aria-label="Game type" className="grid max-w-full grid-cols-[0.8fr_1fr_1.4fr] gap-1 rounded-xl border border-border bg-card p-1 sm:inline-flex">
           {choices.map((choice) => (
             <button
               key={choice.value}
@@ -176,12 +178,12 @@ export function GamesView(props: GamesViewProps) {
               aria-pressed={props.mode === choice.value}
               data-testid={`button-games-mode-${choice.value}`}
               onClick={() => props.onMode(choice.value)}
-              className={`min-h-10 shrink-0 rounded-lg px-2 text-sm font-semibold transition-colors sm:px-4 ${
-                props.mode === choice.value ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"
+              className={`min-h-10 shrink-0 whitespace-nowrap rounded-lg px-1.5 text-[13px] font-semibold transition-colors sm:px-4 sm:text-sm ${
+                props.mode === choice.value ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              {choice.label}
-              <span className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:ml-2 sm:px-2">{choice.count}</span>
+              {choice.value === "cash" ? <><span className="sm:hidden">Cash</span><span className="hidden sm:inline">Cash games</span></> : choice.label}
+              <span className={`ml-1.5 rounded-full px-1.5 py-0.5 font-mono text-[11px] sm:ml-2 sm:px-2 ${props.mode === choice.value ? "bg-primary-foreground/15" : "bg-secondary text-muted-foreground"}`}>{choice.count}</span>
             </button>
           ))}
         </div>
@@ -198,6 +200,7 @@ export function GamesView(props: GamesViewProps) {
           />
         </label>
       </div>
+      {props.filters}
       {props.mode === "all" ? (
         <AllGames {...view} />
       ) : props.mode === "cash" ? (

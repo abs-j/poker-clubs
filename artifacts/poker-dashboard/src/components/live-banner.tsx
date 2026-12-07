@@ -1,5 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import { formatCurrency } from "@/views/shared";
+import { ChipSpade } from "@/components/brand-mark";
 
 type LiveBannerProps = {
   startedBy: string | null;
@@ -15,21 +16,28 @@ export function LiveBanner({ startedBy, buyIns, playerCount, onOpen }: LiveBanne
       type="button"
       onClick={onOpen}
       data-testid="banner-live-game"
-      className="live-banner group mb-4 flex w-full items-center gap-3 overflow-hidden rounded-2xl border border-chart-1/40 bg-chart-1/[0.08] px-4 py-3 text-left"
+      className="live-banner felt-surface group relative mb-4 flex w-full items-center gap-3 overflow-hidden rounded-2xl px-4 py-3.5 text-left"
     >
-      <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-chart-1 opacity-60 motion-reduce:animate-none" />
-        <span className="relative inline-flex h-3 w-3 rounded-full bg-chart-1" />
-      </span>
+      <ChipSpade className="suit-watermark -right-4 -top-6 h-28 w-28" />
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold">A game is in progress</span>
-        <span className="block text-xs leading-5 text-muted-foreground">
+        <span className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-chart-1/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[hsl(148_60%_70%)]">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[hsl(148_60%_60%)] opacity-60 motion-reduce:animate-none" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[hsl(148_60%_60%)]" />
+            </span>
+            Live
+          </span>
+          <span className="text-sm font-semibold">A game is in progress</span>
+        </span>
+        <span className="mt-1 block text-xs leading-5 text-[hsl(42_30%_92%/0.75)]">
           {startedBy ? `Started by ${startedBy} · ` : ""}
-          {playerCount > 0 ? `${playerCount} ${playerCount === 1 ? "player" : "players"} · ${formatCurrency(buyIns)} in the pot` : "No buy-ins yet"}
+          {playerCount > 0 ? `${playerCount} ${playerCount === 1 ? "player" : "players"} · ` : "No buy-ins yet"}
+          {playerCount > 0 && <strong className="font-mono font-semibold text-[hsl(42_80%_72%)]">{formatCurrency(buyIns)} in the pot</strong>}
         </span>
       </span>
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-chart-1">
-        Open the ledger
+      <span className="relative inline-flex h-10 shrink-0 items-center gap-1 rounded-full bg-[hsl(var(--brass))] px-3.5 text-xs font-bold text-[hsl(160_40%_7%)]">
+        Open
         <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
       </span>
     </button>

@@ -452,8 +452,8 @@ export function LiveSessionView({ memberName, availablePlayers }: LiveSessionVie
   const lastBuyIn = entries.find((entry) => entry.action === "buy_in")?.amount ?? null;
 
   return (
-    <section className="space-y-5" data-testid="section-live-ledger">
-      <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <section className="space-y-4 sm:space-y-5" data-testid="section-live-ledger">
+      <div className="flex flex-row items-start justify-between gap-3 border-b border-border pb-3 sm:items-end sm:pb-5">
         <PageIntro eyebrow="At the table" title={snapshot.sessionStatus === "open" ? "Tonight's game" : "Start tonight's game"} description={snapshot.sessionStatus === "open" ? "One person records buy-ins and cash-outs for the table. Everyone else watches this page update." : "Open a game, add players as they sit down, cash them out at the end. Times use the club's time zone."} count={`${snapshot.sessionStatus === "ended" ? "Closed" : snapshot.sessionStatus === "open" ? "Open" : "Not started"} · ${formatActivitySessionDate(snapshot.sessionDate)}`} compactOnMobile />
         <div className="flex shrink-0 items-center gap-2">
           <div className="hidden items-center gap-2 lg:flex">
@@ -507,7 +507,7 @@ export function LiveSessionView({ memberName, availablePlayers }: LiveSessionVie
             <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.08em] ${snapshot.sessionStatus === "open" ? "bg-chart-1/10 text-chart-1" : "bg-secondary text-muted-foreground"}`}>
               {snapshot.sessionStatus === "open" ? "Open" : snapshot.sessionStatus === "ended" ? "Closed" : "Ready"}
             </span>
-            {snapshot.sessionStatus === "open" && snapshot.hasRecordedActivity && <span className={`hidden rounded-md px-1.5 py-0.5 text-[11px] font-bold sm:inline-flex ${Math.abs(balance) < 0.01 ? "bg-secondary text-muted-foreground" : "bg-amber-500/10 text-amber-700 dark:text-amber-300"}`}>
+            {snapshot.sessionStatus === "open" && snapshot.hasRecordedActivity && <span data-testid="badge-live-balance" className={`inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-bold ${Math.abs(balance) < 0.01 ? "bg-secondary text-muted-foreground" : "bg-amber-500/10 text-amber-700 dark:text-amber-300"}`}>
               {Math.abs(balance) < 0.01 ? "Balanced" : "Unbalanced"}
             </span>}
           </div>
@@ -857,7 +857,7 @@ function TonightBoard({ summaries, viewer, closed }: { summaries: LivePlayerSumm
           <li key={row.playerName} data-testid="row-live-tonight-playing" className={`flex items-center gap-3 rounded-xl px-2.5 py-2 text-sm ${isMe(row.playerName) ? "bg-primary/[0.08]" : ""}`}>
             <span className="flex w-5 justify-center" aria-hidden="true"><span className="h-2 w-2 rounded-full bg-chart-1" /></span>
             <span className="min-w-0 flex-1 truncate font-medium">{row.playerName}{isMe(row.playerName) && <span className="ml-1.5 text-[11px] uppercase tracking-[0.08em] text-primary">you</span>}</span>
-            <span className="font-mono text-xs text-muted-foreground">{closed ? "no cash-out" : "still playing"} · in {formatCurrency(row.buyIns)}</span>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground"><span className="hidden sm:inline">{closed ? "no cash-out" : "still playing"} · </span>in {formatCurrency(row.buyIns)}</span>
           </li>
         ))}
       </ol>

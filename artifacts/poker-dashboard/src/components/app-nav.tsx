@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { House, LayoutList, NotebookPen, Trophy, UserRound, type LucideIcon } from "lucide-react";
+import { ChipSpade } from "@/components/brand-mark";
 
 export type DashboardView =
   | "overview"
@@ -108,19 +109,39 @@ export function TopTabs({ active, onNavigate, liveOpen }: NavProps) {
   );
 }
 
-/** Phone tab bar pinned to the bottom of the screen. */
+/** Phone tab bar pinned to the bottom of the screen. Record sits in the middle as a raised chip: it is the host's main job on game night. */
 export function BottomTabBar({ active, onNavigate, liveOpen }: NavProps) {
   return (
     <nav
       aria-label="Dashboard sections"
       data-testid="nav-bottom-tabs"
-      className="print-hidden fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur lg:hidden"
+      className="print-hidden fixed inset-x-0 bottom-0 z-40 border-t border-border/80 bg-card/90 shadow-[0_-8px_24px_hsl(160_40%_4%/0.18)] backdrop-blur-xl lg:hidden"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
       <div className="mx-auto grid max-w-xl grid-cols-5">
         {SECTIONS.map((section) => {
           const Icon = section.icon;
           const current = isActiveSection(section, active);
+          if (section.id === "live") {
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => onNavigate(section.id)}
+                aria-current={current ? "page" : undefined}
+                data-testid={`tab-${section.id}`}
+                className="relative flex min-h-[60px] flex-col items-center justify-end gap-1 pb-[9px] text-[11px] font-semibold"
+              >
+                <span
+                  className={`absolute -top-5 left-1/2 flex h-[56px] w-[56px] -translate-x-1/2 items-center justify-center rounded-full brand-mark border-4 border-card transition-transform ${current ? "scale-105" : ""} ${liveOpen ? "live-chip" : ""}`}
+                >
+                  <ChipSpade className="h-9 w-9" />
+                  {liveOpen && <span className="absolute -right-0.5 -top-0.5"><LiveDot /></span>}
+                </span>
+                <span className={`leading-none tracking-tight ${current ? "text-primary" : liveOpen ? "text-chart-1" : "text-muted-foreground"}`}>{section.label}</span>
+              </button>
+            );
+          }
           return (
             <button
               key={section.id}
@@ -128,18 +149,14 @@ export function BottomTabBar({ active, onNavigate, liveOpen }: NavProps) {
               onClick={() => onNavigate(section.id)}
               aria-current={current ? "page" : undefined}
               data-testid={`tab-${section.id}`}
-              className={`relative flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+              className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
                 current ? "text-primary" : "text-muted-foreground"
               }`}
             >
-              <span className="relative">
-                <Icon className="h-5 w-5" />
-                {section.id === "live" && liveOpen && (
-                  <span className="absolute -right-1.5 -top-1"><LiveDot /></span>
-                )}
+              <span className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${current ? "bg-primary/15" : ""}`}>
+                <Icon className="h-5 w-5" strokeWidth={current ? 2.4 : 2} />
               </span>
               <span className="max-w-full px-0.5 text-center leading-none tracking-tight">{section.label}</span>
-              {current && <span className="absolute inset-x-5 top-0 h-0.5 rounded-full bg-primary" />}
             </button>
           );
         })}
@@ -156,7 +173,7 @@ const PLAYER_VIEWS: Array<{ id: DashboardView; label: string }> = [
 /** Switches between the ranking and a profile inside the Leaderboard section. */
 export function PlayersSubnav({ active, onChange }: { active: DashboardView; onChange: (view: DashboardView) => void }) {
   return (
-    <div role="tablist" aria-label="Player views" data-testid="subnav-players" className="mt-4 inline-flex gap-1 rounded-xl bg-secondary/55 p-1">
+    <div role="tablist" aria-label="Player views" data-testid="subnav-players" className="mt-4 grid w-full grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 sm:inline-grid sm:w-auto">
       {PLAYER_VIEWS.map((item) => (
         <button
           key={item.id}
@@ -165,8 +182,8 @@ export function PlayersSubnav({ active, onChange }: { active: DashboardView; onC
           aria-selected={active === item.id}
           onClick={() => onChange(item.id)}
           data-testid={`subnav-${item.id}`}
-          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-            active === item.id ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"
+          className={`min-h-[40px] rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+            active === item.id ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
           }`}
         >
           {item.label}

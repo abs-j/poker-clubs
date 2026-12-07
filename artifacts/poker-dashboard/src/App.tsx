@@ -5,7 +5,8 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { HomeOverview } from "@/components/home-overview";
 import { JackpotPanel } from "@/components/jackpot-panel";
 import { SettleUpCard } from "@/components/settle-up";
-import { BottomTabBar, PlayersSubnav, TopTabs, type DashboardView } from "@/components/app-nav";
+import { BottomTabBar, PlayersSubnav, SECTIONS, TopTabs, isActiveSection, type DashboardView } from "@/components/app-nav";
+import { ChipSpade } from "@/components/brand-mark";
 import { FilterBar } from "@/components/filter-bar";
 import { MyNightCard } from "@/components/my-night-card";
 import { LiveBanner } from "@/components/live-banner";
@@ -287,7 +288,7 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
     // Keep the browser's address bar / status bar colour in step with the page.
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isDark ? "#100a19" : "#f8f6fc");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isDark ? "#09100d" : "#f6f2ea");
   }, [isDark]);
   const toggleTheme = () => {
     const next = !isDark;
@@ -532,6 +533,25 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
         ? tournamentSnapshot?.totalInvested ?? 0
         : totals.totalBuyIn + tournamentSessions.reduce((sum, session) => sum + session.totalBuyIn, 0);
 
+  const filterBar = showFilters ? (
+                <FilterBar
+                  showScope={activeView !== "sessions"}
+                  scope={performanceScope}
+                  onScope={changePerformanceScope}
+                  period={activePeriodFilter}
+                  onPeriod={(value) => {
+                    setMonthFilter(value);
+                    setVisualizerSearch("");
+                  }}
+                  periods={periodFilterOrder.map((value) => {
+                    const period = periods.find((item) => item.key === value);
+                    return value === "ALL"
+                      ? { value, label: "All time", summary: `${plural(allScopeSessionCount, "game")} · ${compactCurrency(allScopeBuyIns)}` }
+                      : { value, label: period?.label ?? value, summary: period ? `${plural(period.sessionCount, "game")} · ${compactCurrency(period.totalBuyIn)}` : "No games" };
+                  })}
+                />
+  ) : null;
+
   return (
     <AvatarProvider avatars={memberAvatars}>
     <AchievementsProvider sessions={homeSessions} players={homePlayers} history={history}>
@@ -541,13 +561,14 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
     <InstallHelpDialog open={helpOpen} onOpenChange={setHelpOpen} platform={platform} />
     <div className="min-h-[100dvh] bg-background text-foreground">
       <main className="min-h-[100dvh]">
-        <div className="mx-auto max-w-[1450px] px-4 pb-24 pt-4 sm:px-7 lg:px-10 lg:pb-6 lg:pt-6">
-          <header className="rise-in border-b border-border">
-            <div className="flex items-center justify-between gap-3">
+        <div className="mx-auto max-w-[1450px] px-4 pb-28 pt-0 sm:px-7 lg:px-10 lg:pb-6 lg:pt-6">
+          <header className="sticky top-0 z-30 -mx-4 border-b border-border/80 bg-background/85 px-4 pb-0 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-xl sm:-mx-7 sm:px-7 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pt-0 lg:backdrop-blur-none">
+            <div className="flex items-center justify-between gap-3 pb-2 lg:pb-0">
               <div className="flex min-w-0 items-center gap-3">
-                <button onClick={() => navigate("overview")} data-testid="button-brand-home" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl brand-mark bg-primary text-primary-foreground shadow-[0_3px_0_hsl(262_80%_40%)]" aria-label="Open home"><House className="h-5 w-5" /></button>
-                <div className="flex min-w-0 items-baseline gap-2">
-                  <p data-testid="text-dashboard-title" className="line-clamp-2 min-w-0 text-lg font-semibold leading-tight tracking-[-0.03em] sm:text-xl">{dashboard.title || "Poker Session Log & Months"}</p>
+                <button onClick={() => navigate("overview")} data-testid="button-brand-home" className="brand-mark flex h-10 w-10 shrink-0 items-center justify-center rounded-full lg:h-11 lg:w-11" aria-label="Open home"><ChipSpade className="h-8 w-8 lg:h-9 lg:w-9" /></button>
+                <div className="min-w-0">
+                  <p data-testid="text-dashboard-title" className="font-display line-clamp-1 min-w-0 text-[17px] font-semibold leading-tight tracking-[-0.01em] sm:text-xl">{dashboard.title || "Poker Session Log & Months"}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground lg:hidden" data-testid="text-current-section">{SECTIONS.find((section) => isActiveSection(section, activeView))?.label ?? "Home"}{activeView === "admin" ? " · Club admin" : activeView === "guidelines" ? " · Club" : ""}</p>
                 </div>
               </div>
               <div className="hidden flex-wrap items-center gap-2 print-hidden lg:flex">
@@ -558,8 +579,9 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
               <div className="print-hidden">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button type="button" data-testid="button-mobile-dashboard-menu" aria-label="Open dashboard menu" className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-foreground">
-                      <Menu className="h-5 w-5" />
+                    <button type="button" data-testid="button-mobile-dashboard-menu" aria-label="Open dashboard menu" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-foreground lg:rounded-xl lg:border lg:border-border lg:bg-card">
+                      <span className="lg:hidden"><Avatar name={memberName} size={36} /></span>
+                      <Menu className="hidden h-5 w-5 lg:block" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-64">
@@ -605,24 +627,7 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
 
           <div key={activeView} className="view-enter">
               {isPlayersView && <PlayersSubnav active={activeView} onChange={navigate} />}
-              {showFilters && (
-                <FilterBar
-                  showScope={activeView !== "sessions"}
-                  scope={performanceScope}
-                  onScope={changePerformanceScope}
-                  period={activePeriodFilter}
-                  onPeriod={(value) => {
-                    setMonthFilter(value);
-                    setVisualizerSearch("");
-                  }}
-                  periods={periodFilterOrder.map((value) => {
-                    const period = periods.find((item) => item.key === value);
-                    return value === "ALL"
-                      ? { value, label: "All time", summary: `${plural(allScopeSessionCount, "game")} · ${compactCurrency(allScopeBuyIns)}` }
-                      : { value, label: period?.label ?? value, summary: period ? `${plural(period.sessionCount, "game")} · ${compactCurrency(period.totalBuyIn)}` : "No games" };
-                  })}
-                />
-              )}
+              {isPlayersView && filterBar}
 
             {activeView === "overview" && (
               <div className="mt-4">
@@ -677,11 +682,11 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
 
           <div className="mt-4">
             <Suspense fallback={<ViewSkeleton />}>
-            {activeView === "sessions" && <GamesView mode={gamesMode} onMode={(mode) => { setGamesMode(mode); setSelectedTournament(null); }} cashSessions={cashGamesInView} tournaments={tournamentsInView} viewer={memberName} selectedSession={selectedSession} onSelectSession={setSelectedSession} selectedTournament={selectedTournament} onSelectTournament={setSelectedTournament} onOpenPlayer={openPlayer} />}
+            {activeView === "sessions" && <GamesView filters={filterBar} mode={gamesMode} onMode={(mode) => { setGamesMode(mode); setSelectedTournament(null); }} cashSessions={cashGamesInView} tournaments={tournamentsInView} viewer={memberName} selectedSession={selectedSession} onSelectSession={setSelectedSession} selectedTournament={selectedTournament} onSelectTournament={setSelectedTournament} onOpenPlayer={openPlayer} />}
               {activeView === "live" && (
                 <>
-                  <button type="button" onClick={() => navigate("guidelines")} data-testid="link-live-rules" className="mb-1 inline-flex min-h-[44px] items-center text-xs font-semibold text-primary hover:underline">Blind schedule &amp; rules →</button>
                   <RecordView memberName={memberName} availablePlayers={availablePlayers} clubAdmin={clubAdmin} onRecorded={() => void handleRefresh()} onOpenSettings={() => { window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}#admin-settings`); navigate("admin"); }} />
+                  <button type="button" onClick={() => navigate("guidelines")} data-testid="link-live-rules" className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-card text-sm font-semibold text-primary hover:bg-secondary">Blind schedule &amp; club rules →</button>
                 </>
               )}
              {activeView === "months" && (
@@ -740,10 +745,13 @@ function DashboardHome({ memberName, platformAdmin, onLogout }: { memberName: st
           </div>
 
           </div>
-          {activeView === "overview" && (          <footer className="mt-8 grid gap-4 border-t border-border py-7 text-xs text-muted-foreground sm:grid-cols-[1fr_auto_auto] sm:items-end">
-             <div className="space-y-1"><p className="font-mono text-[11px] uppercase tracking-[0.14em] text-foreground">{sessions.length} cash games{tournamentSessions.length ? ` · ${tournamentSessions.length} ${tournamentSessions.length === 1 ? "tournament" : "tournaments"}` : ""} · {dashboard.totals.totalRecords} player results</p><p data-testid="text-footer-latest">{dashboard.totals.latestSession ? `Latest game #${dashboard.totals.latestSession}` : "Season in progress"}</p></div>
-            <span className="font-mono text-[11px] uppercase tracking-[0.14em]">Numbers from the nights this club has recorded</span>
-          </footer>)}
+          {activeView === "overview" && (
+            <footer className="mt-8 flex flex-col items-center gap-1.5 border-t border-border py-6 text-center text-xs text-muted-foreground">
+              <ChipSpade className="h-6 w-6 text-primary/60" />
+              <p className="font-semibold text-foreground/80">{sessions.length} cash games{tournamentSessions.length ? ` · ${tournamentSessions.length} ${tournamentSessions.length === 1 ? "tournament" : "tournaments"}` : ""} · {dashboard.totals.totalRecords} player results</p>
+              <p data-testid="text-footer-latest">{dashboard.totals.latestSession ? `Latest game #${dashboard.totals.latestSession}` : "Season in progress"} · numbers from the nights this club has recorded</p>
+            </footer>
+          )}
         </div>
       </main>
       <BottomTabBar active={activeView} onNavigate={navigate} liveOpen={liveOpen} />

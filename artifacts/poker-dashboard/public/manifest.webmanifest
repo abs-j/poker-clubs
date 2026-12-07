@@ -10,8 +10,8 @@
   "lang": "en",
   "categories": ["sports", "social", "lifestyle"],
   "orientation": "portrait",
-  "background_color": "#100a19",
-  "theme_color": "#100a19",
+  "background_color": "#09100d",
+  "theme_color": "#09100d",
   "icons": [
     {
       "src": "/icons/icon-192.png",
