@@ -26,13 +26,13 @@ def twaManifest = [
     launchUrl: '/dashboard', // The start path for the TWA. Must be relative to the domain.
     name: 'Poker Clubs', // The application name.
     launcherName: 'Poker Clubs', // The name shown on the Android Launcher.
-    themeColor: '#100A19', // The color used for the status bar.
-    themeColorDark: '#100A19', // The color used for the dark status bar.
-    navigationColor: '#100A19', // The color used for the navigation bar.
-    navigationColorDark: '#100A19', // The color used for the dark navbar.
-    navigationDividerColor: '#100A19', // The navbar divider color.
-    navigationDividerColorDark: '#100A19', // The dark navbar divider color.
-    backgroundColor: '#100A19', // The color used for the splash screen background.
+    themeColor: '#09100D', // The color used for the status bar.
+    themeColorDark: '#09100D', // The color used for the dark status bar.
+    navigationColor: '#09100D', // The color used for the navigation bar.
+    navigationColorDark: '#09100D', // The color used for the dark navbar.
+    navigationDividerColor: '#09100D', // The navbar divider color.
+    navigationDividerColorDark: '#09100D', // The dark navbar divider color.
+    backgroundColor: '#09100D', // The color used for the splash screen background.
     enableNotifications: false, // Set to true to enable notification delegation.
     // Every shortcut must include the following fields:
     // - name: String that will show up in the shortcut.

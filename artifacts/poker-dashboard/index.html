@@ -15,7 +15,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <meta name="theme-color" content="#100a19" />
+    <meta name="theme-color" content="#09100d" />
     <script>
       // The site is static, so it cannot send a frame-ancestors header: refuse to run inside someone else's frame.
       if (window.top !== window.self) { try { window.top.location = window.self.location; } catch (e) { document.documentElement.innerHTML = ""; } }
@@ -27,7 +27,7 @@
         var dark = true;
         try { dark = localStorage.getItem("poker-theme") !== "light"; } catch (e) {}
         if (dark) document.documentElement.classList.add("dark");
-        else document.querySelector('meta[name="theme-color"]').setAttribute("content", "#f8f6fc");
+        else document.querySelector('meta[name="theme-color"]').setAttribute("content", "#f6f2ea");
       })();
     </script>
     <meta name="mobile-web-app-capable" content="yes" />

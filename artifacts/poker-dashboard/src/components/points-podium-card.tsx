@@ -69,7 +69,7 @@ export function PointsPodiumCard({
         <div className="flex flex-wrap items-center gap-2">
           {onSeeAll && (
             <button type="button" onClick={onSeeAll} className="inline-flex min-h-[44px] items-center self-start whitespace-nowrap text-xs font-semibold text-primary hover:underline sm:self-auto">
-              Full points table →
+              <span className="sm:hidden">See all →</span><span className="hidden sm:inline">Full points table →</span>
             </button>
           )}
         </div>

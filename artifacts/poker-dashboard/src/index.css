@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Outfit:wght@400;500;600;700&display=swap');
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
@@ -58,6 +58,10 @@
 
   --font-sans: var(--app-font-sans);
   --font-serif: var(--app-font-serif);
+  --font-display: var(--app-font-display);
+  --color-felt: hsl(var(--felt));
+  --color-felt-deep: hsl(var(--felt-deep));
+  --color-brass: hsl(var(--brass));
   --font-mono: var(--app-font-mono);
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -78,40 +82,45 @@
   --elevate-1: rgba(0, 0, 0, 0.03);
   --elevate-2: rgba(0, 0, 0, 0.08);
 
-  --background: 258 30% 97%;
-  --foreground: 262 30% 14%;
-  --border: 258 22% 88%;
-  --card: 0 0% 100%;
-  --card-foreground: 262 30% 14%;
-  --card-border: 258 22% 88%;
-  --sidebar: 224 39% 16%;
-  --sidebar-foreground: 210 30% 97%;
-  --sidebar-border: 224 26% 28%;
-  --sidebar-primary: 155 59% 65%;
-  --sidebar-primary-foreground: 224 39% 16%;
-  --sidebar-accent: 224 31% 23%;
-  --sidebar-accent-foreground: 210 30% 97%;
-  --sidebar-ring: 155 59% 65%;
-  --popover: 258 40% 99%;
-  --popover-foreground: 262 30% 14%;
-  --popover-border: 258 22% 86%;
-  --primary: 262 80% 56%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 258 28% 95%;
-  --secondary-foreground: 262 30% 14%;
-  --muted: 258 28% 95%;
-  --muted-foreground: 258 10% 46%;
-  --accent: 39 94% 56%;
-  --accent-foreground: 262 30% 14%;
-  --destructive: 347 70% 56%;
+  /* Card room, by day: ivory felt-room paper, brass for action, felt green for wins, suit red for losses. */
+  --background: 42 30% 95%;
+  --foreground: 160 28% 10%;
+  --border: 40 18% 84%;
+  --card: 42 45% 99%;
+  --card-foreground: 160 28% 10%;
+  --card-border: 40 18% 84%;
+  --sidebar: 158 38% 12%;
+  --sidebar-foreground: 42 30% 95%;
+  --sidebar-border: 158 22% 20%;
+  --sidebar-primary: 42 74% 60%;
+  --sidebar-primary-foreground: 160 40% 8%;
+  --sidebar-accent: 158 26% 18%;
+  --sidebar-accent-foreground: 42 30% 95%;
+  --sidebar-ring: 42 74% 60%;
+  --popover: 42 45% 99%;
+  --popover-foreground: 160 28% 10%;
+  --popover-border: 40 18% 82%;
+  --primary: 35 74% 34%;
+  --primary-foreground: 42 60% 98%;
+  --secondary: 40 26% 91%;
+  --secondary-foreground: 160 28% 10%;
+  --muted: 40 26% 91%;
+  --muted-foreground: 160 8% 36%;
+  --accent: 40 90% 50%;
+  --accent-foreground: 160 40% 8%;
+  --destructive: 356 66% 45%;
   --destructive-foreground: 0 0% 100%;
-  --input: 258 20% 82%;
-  --ring: 262 80% 56%;
-  --chart-1: 158 52% 48%;
-  --chart-2: 262 80% 62%;
-  --chart-3: 39 94% 56%;
-  --chart-4: 322 72% 58%;
-  --chart-5: 190 60% 45%;
+  --input: 40 16% 76%;
+  --ring: 35 74% 40%;
+  --chart-1: 152 58% 30%;
+  --chart-2: 35 74% 40%;
+  --chart-3: 205 60% 42%;
+  --chart-4: 356 62% 50%;
+  --chart-5: 275 38% 50%;
+  --felt: 158 42% 17%;
+  --felt-deep: 160 46% 10%;
+  --brass: 42 74% 58%;
+  --app-font-display: 'Fraunces', Georgia, serif;
   --app-font-sans: 'Outfit', sans-serif;
   --app-font-serif: Georgia, serif;
   --app-font-mono: 'DM Mono', monospace;
@@ -199,42 +208,46 @@
   --elevate-1: rgba(255, 255, 255, 0.04);
   --elevate-2: rgba(255, 255, 255, 0.09);
 
-  --background: 262 42% 7%;
-  --foreground: 262 30% 96%;
-  --border: 262 28% 21%;
-  --card: 262 36% 11%;
-  --card-foreground: 262 30% 96%;
-  --card-border: 262 28% 21%;
-  --sidebar: 224 39% 7%;
-  --sidebar-foreground: 210 28% 96%;
-  --sidebar-border: 224 25% 22%;
-  --sidebar-primary: 155 59% 65%;
-  --sidebar-primary-foreground: 224 39% 16%;
-  --sidebar-accent: 224 31% 17%;
-  --sidebar-accent-foreground: 210 28% 96%;
-  --sidebar-ring: 155 59% 65%;
-  --popover: 262 36% 11%;
-  --popover-foreground: 262 30% 96%;
-  --popover-border: 262 28% 21%;
-  --primary: 267 92% 72%;
-  --primary-foreground: 262 42% 10%;
-  --secondary: 262 30% 15%;
-  --secondary-foreground: 262 30% 96%;
-  --muted: 262 30% 15%;
-  --muted-foreground: 262 16% 68%;
-  --accent: 38 94% 62%;
-  --accent-foreground: 262 42% 10%;
-  --destructive: 347 69% 62%;
-  --destructive-foreground: 210 28% 97%;
+  /* Card room, by night: dark felt, brass for action, mint for wins, suit red for losses. */
+  --background: 160 30% 5%;
+  --foreground: 42 28% 93%;
+  --border: 158 16% 15%;
+  --card: 160 24% 8%;
+  --card-foreground: 42 28% 93%;
+  --card-border: 158 16% 15%;
+  --sidebar: 160 32% 6%;
+  --sidebar-foreground: 42 28% 93%;
+  --sidebar-border: 158 18% 13%;
+  --sidebar-primary: 42 74% 60%;
+  --sidebar-primary-foreground: 160 40% 7%;
+  --sidebar-accent: 158 20% 12%;
+  --sidebar-accent-foreground: 42 28% 93%;
+  --sidebar-ring: 42 74% 60%;
+  --popover: 160 24% 9%;
+  --popover-foreground: 42 28% 93%;
+  --popover-border: 158 16% 18%;
+  --primary: 42 74% 60%;
+  --primary-foreground: 160 40% 7%;
+  --secondary: 158 18% 12%;
+  --secondary-foreground: 42 28% 93%;
+  --muted: 158 18% 12%;
+  --muted-foreground: 150 8% 63%;
+  --accent: 38 88% 60%;
+  --accent-foreground: 160 40% 7%;
+  --destructive: 356 74% 64%;
+  --destructive-foreground: 42 30% 97%;
 
-  /* Used as the border around inputs. Dark mode: Should be a border that is light enough to have high contrast when rendered on a --card background. More contrast than standard --border */
-  --input: 262 26% 28%;
-  --ring: 267 92% 72%;
-  --chart-1: 158 52% 58%;
-  --chart-2: 267 92% 78%;
-  --chart-3: 39 94% 62%;
-  --chart-4: 322 80% 68%;
-  --chart-5: 190 70% 60%;
+  /* Used as the border around inputs: more contrast than --border on a card. */
+  --input: 158 14% 22%;
+  --ring: 42 74% 60%;
+  --chart-1: 148 55% 55%;
+  --chart-2: 42 74% 62%;
+  --chart-3: 200 65% 62%;
+  --chart-4: 356 74% 66%;
+  --chart-5: 275 45% 70%;
+  --felt: 158 40% 15%;
+  --felt-deep: 160 44% 8%;
+  --brass: 42 74% 60%;
 
   --shadow-2xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0);
   --shadow-xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0);
@@ -269,12 +282,17 @@
     outline-offset: 2px;
   }
 
+  h1, h2 {
+    font-family: var(--app-font-display);
+    font-optical-sizing: auto;
+    letter-spacing: -0.015em;
+  }
+
   body {
     @apply font-sans antialiased bg-background text-foreground;
     min-width: 320px;
-    background-image: radial-gradient(circle at 8% 6%, hsl(var(--primary) / 0.09), transparent 30rem),
-      radial-gradient(circle at 92% 0%, hsl(300 80% 60% / 0.06), transparent 28rem),
-      radial-gradient(circle at 70% 100%, hsl(var(--primary) / 0.05), transparent 30rem);
+    background-image: radial-gradient(ellipse 70rem 38rem at 50% -12rem, hsl(var(--felt) / 0.55), transparent 70%),
+      radial-gradient(circle at 100% 100%, hsl(var(--brass) / 0.05), transparent 32rem);
     background-attachment: fixed;
   }
 }
@@ -295,18 +313,23 @@
     background-size: 28px 28px;
   }
   .soft-shadow {
-    box-shadow: 0 14px 35px hsl(262 45% 22% / 0.09), 0 2px 5px hsl(262 45% 22% / 0.05);
+    box-shadow: 0 14px 35px hsl(160 40% 6% / 0.10), 0 2px 5px hsl(160 40% 6% / 0.06);
+  }
+  .font-display {
+    font-family: var(--app-font-display);
+    font-optical-sizing: auto;
   }
   .section-label {
-    font-family: var(--app-font-mono);
+    font-family: var(--app-font-sans);
+    font-weight: 600;
     font-size: 11px;
     line-height: 1.1;
-    letter-spacing: 0.16em;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: hsl(var(--muted-foreground));
   }
   .text-positive {
-    color: hsl(var(--primary));
+    color: hsl(var(--chart-1));
   }
   .rise-in {
     animation: rise-in 520ms cubic-bezier(.16, 1, .3, 1) both;
@@ -522,7 +545,18 @@
   animation: shimmer 1.5s ease-in-out infinite;
 }
 
-.brand-mark { background-image: linear-gradient(135deg, hsl(var(--primary)), hsl(292 75% 58%)); }
+.brand-mark { background-image: radial-gradient(circle at 30% 25%, hsl(var(--felt) / 1) , hsl(var(--felt-deep)) 75%); color: hsl(var(--brass)); box-shadow: inset 0 0 0 1px hsl(var(--brass) / 0.45), 0 3px 0 hsl(var(--felt-deep)); }
+.brand-mark[class*="shadow-["] { box-shadow: inset 0 0 0 1px hsl(var(--brass) / 0.45), 0 3px 0 hsl(var(--felt-deep)) !important; }
+
+/* Felt surface for hero cards and the live banner: green baize with a brass rail. */
+.felt-surface {
+  color: hsl(42 30% 95%);
+  background-color: hsl(var(--felt));
+  background-image: radial-gradient(ellipse at 50% 0%, hsl(150 40% 26% / 0.75), transparent 70%),
+    radial-gradient(ellipse at 50% 120%, hsl(160 50% 4% / 0.7), transparent 60%);
+  box-shadow: inset 0 0 0 1px hsl(var(--brass) / 0.35), 0 14px 35px hsl(160 40% 5% / 0.25);
+}
+.suit-watermark { position: absolute; pointer-events: none; color: hsl(42 30% 95% / 0.06); }
 
 /* Cards get a soft violet glow that follows the pointer (set from main.tsx). */
 @layer utilities {
@@ -634,3 +668,16 @@
     font-size: 16px;
   }
 }
+
+/* The Record chip in the phone tab bar glows softly while a game is open. */
+@keyframes live-chip { 0%, 100% { box-shadow: inset 0 0 0 1px hsl(var(--brass) / 0.45), 0 0 0 0 hsl(var(--chart-1) / 0.45); } 50% { box-shadow: inset 0 0 0 1px hsl(var(--brass) / 0.45), 0 0 0 7px hsl(var(--chart-1) / 0); } }
+.live-chip { animation: live-chip 2.4s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .live-chip { animation: none; } }
+
+/* Amount buttons look like chips: a dashed brass edge stripe inside a rim. */
+.poker-chip {
+  border: 2px dashed hsl(var(--primary) / 0.45);
+  background-color: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+.poker-chip:hover:not(:disabled) { border-color: hsl(var(--primary) / 0.7); }

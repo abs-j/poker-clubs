@@ -87,13 +87,13 @@ export function PeriodLeaderboards({ players, sessions, allSessions, activePerio
           </label>
         </div>
         {leaderboard.length ? <>
-          <div className="space-y-2 p-3 sm:hidden">
+          <div className="space-y-1.5 p-2.5 sm:hidden">
             {visibleRows.map((player) => <details key={player.name} data-testid={`row-period-leaderboard-mobile-${activePeriod}-${slug(player.name)}`} className="group rounded-xl border border-border/80 bg-secondary/20">
-              <summary className="flex cursor-pointer list-none items-center gap-3 p-3">
-                <span className="w-8 shrink-0 font-mono text-xs text-muted-foreground">#{player.rank}</span>
+              <summary className="flex cursor-pointer list-none items-center gap-2.5 px-2.5 py-2">
+                <span className="w-6 shrink-0 text-center font-mono text-xs text-muted-foreground">{player.rank}</span>
                 <Avatar name={player.name} size={26} />
                 <span className="min-w-0 flex-1">
-                  <button type="button" onClick={(event) => { event.preventDefault(); onSelectPlayer(player.name); }} className="block min-h-[36px] max-w-full truncate py-1.5 text-left text-sm font-semibold hover:text-primary hover:underline">{player.name}</button>
+                  <button type="button" onClick={(event) => { event.preventDefault(); onSelectPlayer(player.name); }} className="block min-h-[32px] max-w-full truncate py-1 text-left text-sm font-semibold hover:text-primary hover:underline">{player.name}</button>
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     {player.isClubContributor && <ContributorBadge name={player.name} />}
                     <RankMovementIndicator movement={rankMovements.get(normalizePlayerName(player.name))} />

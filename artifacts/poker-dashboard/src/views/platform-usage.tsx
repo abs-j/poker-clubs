@@ -115,7 +115,7 @@ export function PlatformUsagePage() {
     <div className="min-h-[100dvh] bg-background text-foreground">
       <main data-testid="section-platform-usage" className="mx-auto max-w-3xl px-5 py-8">
         <a href="/" className="mb-6 flex items-center gap-3" data-testid="link-platform-home">
-          <span className="brand-mark flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[0_3px_0_hsl(262_80%_40%)]">
+          <span className="brand-mark flex h-10 w-10 items-center justify-center rounded-full">
             <Spade className="h-5 w-5" />
           </span>
           <span className="text-lg font-semibold tracking-tight">Back to your club</span>

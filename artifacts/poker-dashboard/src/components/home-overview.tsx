@@ -77,7 +77,7 @@ export function HomeOverview({
                   onClick={onOpenAccount}
                   aria-label="Open Me"
                   data-testid="button-home-avatar"
-                  className="shrink-0 rounded-full transition-transform hover:scale-105"
+                  className="hidden shrink-0 rounded-full transition-transform hover:scale-105 sm:block"
                 >
                   <Avatar name={memberName} size={52} />
                 </button>
@@ -181,7 +181,7 @@ export function HomeOverview({
             title="The profit podium"
             action={
               <button type="button" onClick={onSeePlayers} className="inline-flex min-h-[44px] items-center self-start whitespace-nowrap text-xs font-semibold text-primary hover:underline sm:self-auto">
-                Full leaderboard →
+                <span className="sm:hidden">See all →</span><span className="hidden sm:inline">Full leaderboard →</span>
               </button>
             }
           >

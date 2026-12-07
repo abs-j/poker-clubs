@@ -104,7 +104,7 @@ export function Podium({ players, viewer, onOpenPlayer, formatValue, onOpenBoard
               onClick={() => onOpenPlayer(slot.name)}
               data-testid={`podium-name-${slot.place}`}
               aria-label={`Open ${slot.name}'s profile`}
-              className="mt-1 flex min-h-[40px] max-w-full items-center truncate rounded-md px-1.5 text-sm font-semibold outline-none hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary"
+              className="mt-1 flex min-h-[40px] max-w-full items-center justify-center rounded-md px-1 text-center text-[13px] font-semibold leading-tight [overflow-wrap:anywhere] sm:text-sm outline-none hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary"
             >
               {slot.name}
               {isViewer && <span className="ml-1.5 align-middle font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-primary">you</span>}

@@ -453,16 +453,16 @@ export function ChartCard({
   children: ReactNode;
 }) {
   return (
-    <section data-testid={testId} className="soft-shadow min-w-0 rounded-2xl border border-border bg-card p-5 sm:p-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+    <section data-testid={testId} className="soft-shadow min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-6">
+      <div className="flex items-start justify-between gap-3 sm:items-end">
+        <div className="min-w-0">
           {eyebrow && <p className="section-label text-primary">{eyebrow}</p>}
-          <h2 className="mt-1 text-lg font-semibold tracking-tight">{title}</h2>
+          <h2 className="mt-1 text-xl font-semibold leading-tight">{title}</h2>
           {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">{description}</p>}
         </div>
         {action}
       </div>
-      <div className="mt-5">{children}</div>
+      <div className="mt-4 sm:mt-5">{children}</div>
     </section>
   );
 }
