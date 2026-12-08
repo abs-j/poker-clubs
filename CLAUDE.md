@@ -9,7 +9,7 @@ Publishing it on Replit stays the user's step.
 
 ## State
 
-Share cards, the recap studio, monthly Wrapped and a public `/demo` build were added back on 2 Nov 2026, see `docs/MONASH_FEATURES_PLAN.md` and `docs/DEMO.md`. MVP-ready. Phases 1 to 5 are done: multi-club data, accounts and invites, native results and CSV/Sheet import,
+On 8 Dec 2026 the site was rebuilt phone-first around recording games and seeing results (`docs/REDESIGN.md`): three tabs, one dark theme. Badges, Wrapped, share cards and recaps were removed from the UI (their data stays). The public `/demo` build remains (`docs/DEMO.md`). MVP-ready. Phases 1 to 5 are done: multi-club data, accounts and invites, native results and CSV/Sheet import,
 club settings and points rules, years, tournaments, email (Resend), Terms/Privacy, account and club deletion,
 CSV export. Pushed to the private repo `abs-j/poker-clubs` as one clean commit; the old 234-commit Monash-derived
 history exists only on the local branch `full-history` (it contains Monash screenshots; don't push it public).

@@ -9,13 +9,6 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 
-// Admins land on "Paste notes" on the Record tab; the live table is one tap away. Members have no such tab.
-async function openTable(page) {
-  await page.waitForSelector('[data-testid="tab-record-table"]', { timeout: 4000 })
-    .then(() => page.$eval('[data-testid="tab-record-table"]', (node) => node.click()))
-    .catch(() => undefined);
-}
-
 
 const require = createRequire(`${process.cwd()}/`);
 const puppeteer = require("puppeteer-core");
@@ -36,6 +29,8 @@ async function check(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, detail: error.message });
     console.log(`  FAIL ${name}\n       ${error.message}`);
+    // In the browser part, keep a picture of the screen the check stopped on.
+    await globalThis.onCheckFailed?.(name).catch(() => undefined);
   }
 }
 
@@ -768,8 +763,9 @@ console.log("\nSeeding a club for the browser walkthrough");
 const viewerEmail = `viewer-${Date.now()}@example.com`;
 const viewerPassword = "smoke-test-pass-9";
 let dashboard;
+const browseJar = cookieJar();
 {
-  const viewer = cookieJar();
+  const viewer = browseJar;
   const origin = { origin: BASE };
   await check("a club with a few nights and a tournament is ready to browse", async () => {
     expect((await api("/api/identity/sign-up/email", { jar: viewer, method: "POST", headers: origin, body: { name: "Vera Viewer", email: viewerEmail, password: viewerPassword } })).ok, "sign-up failed");
@@ -802,378 +798,320 @@ const browser = await puppeteer.launch({
 
 const pageErrors = [];
 const serverErrors = [];
+const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 
-// The seeded nights are in past months, so Poker Wrapped opens by itself over the first page a member
-// sees and swallows taps. Close it the way a person would, so every flow starts uncovered.
-async function closeWrappedPopup(page) {
-  await page.evaluateOnNewDocument(() => {
-    setInterval(() => {
-      const dialog = document.querySelector('[role="dialog"]');
-      if (!dialog || !/Poker Wrapped/.test(dialog.textContent || "")) return;
-      const close = [...dialog.querySelectorAll("button")].find((button) => /close/i.test(button.textContent || "") || /close/i.test(button.getAttribute("aria-label") || ""));
-      close?.click();
-    }, 200);
-  });
-}
-
-async function newPage(viewport) {
-  const page = await browser.newPage();
-  await page.setViewport(viewport);
-  await closeWrappedPopup(page);
-  page.on("pageerror", (error) => pageErrors.push(error.message));
-  page.on("response", (response) => {
+async function newPage(context = browser) {
+  const tab = await context.newPage();
+  await tab.setViewport(PHONE);
+  tab.on("pageerror", (error) => pageErrors.push(error.message));
+  tab.on("response", (response) => {
     if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`);
   });
-  return page;
+  return tab;
 }
 
-const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
-const page = await newPage(PHONE);
+const page = await newPage();
+globalThis.onCheckFailed = (name) => page.screenshot({ path: `${OUT}/failed-${name.replace(/\W+/g, "-").slice(0, 60)}.png` });
+const visible = (selector, timeout = 15000, on = page) => on.waitForSelector(selector, { visible: true, timeout });
+const tap = async (selector, on = page) => {
+  await visible(selector, 15000, on);
+  await on.click(selector);
+};
+const fill = async (selector, value, on = page) => {
+  await visible(selector, 15000, on);
+  // A triple-click does not select text under touch emulation, so select it directly.
+  await on.$eval(selector, (input) => { input.focus(); input.select(); });
+  await on.keyboard.press("Backspace");
+  await on.type(selector, value);
+};
+const textOf = (on = page) => on.evaluate(() => document.body.innerText);
+const waitForText = (pattern, on = page, timeout = 15000) =>
+  on.waitForFunction((source) => new RegExp(source).test(document.body.innerText), { timeout }, pattern.source);
+const count = (selector, on = page) => on.$$eval(selector, (nodes) => nodes.length);
+const back = async (on = page) => {
+  await on.goBack();
+  await sleep(300);
+};
 
-async function visible(selector, timeout = 15000) {
-  await page.waitForSelector(selector, { timeout });
+// Finishing with a gap needs a choice: the jackpot when money is left over, otherwise keep it as entered.
+async function chooseGap() {
+  await sleep(300);
+  if (await page.$('[data-testid="gap-jackpot"]')) await tap('[data-testid="gap-jackpot"]');
+  else if (await page.$('[data-testid="gap-none"]')) await tap('[data-testid="gap-none"]');
 }
 
-const testIdsInOrder = (pattern) =>
-  page.evaluate(
-    (source) =>
-      [...document.querySelectorAll("[data-testid]")]
-        .map((el) => el.getAttribute("data-testid"))
-        .filter((id) => new RegExp(source).test(id)),
-    pattern.source,
-  );
+async function home(on = page) {
+  await on.goto(`${BASE}/dashboard`, { waitUntil: "networkidle2" });
+  await visible('[data-testid="tab-standings"]', 20000, on);
+}
 
-await check("dark mode is the default for a new visitor", async () => {
-  await page.goto(`${BASE}/dashboard`, { waitUntil: "networkidle2" });
-  const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
-  expect(dark, "the page is not in dark mode");
-});
+async function signIn(on, email, password) {
+  await on.goto(`${BASE}/`, { waitUntil: "networkidle2" });
+  await visible('[data-testid="input-email"]', 15000, on);
+  await on.type('[data-testid="input-email"]', email);
+  await on.type('[data-testid="input-password"]', password);
+  await on.click('[data-testid="button-account-submit"]');
+  await visible('[data-testid="tab-standings"]', 20000, on);
+}
 
-await check("signing in lands on Home with the tab bar on screen", async () => {
-  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  await visible('[data-testid="input-email"]');
-  await page.type('[data-testid="input-email"]', viewerEmail);
-  await page.type('[data-testid="input-password"]', viewerPassword);
-  await page.tap('[data-testid="button-account-submit"]');
-  await visible('[data-testid="section-home-overview"]');
+await check("signing in lands on Standings with the tab bar on screen", async () => {
+  await signIn(page, viewerEmail, viewerPassword);
+  await visible('[data-testid="list-standings"]');
   const bar = await page.evaluate(() => {
-    const nav = document.querySelector('[data-testid="nav-bottom-tabs"]');
+    const nav = document.querySelector('nav[aria-label="Main"] > div');
     const rect = nav.getBoundingClientRect();
     return { bottom: rect.bottom, height: rect.height, viewport: window.innerHeight, scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth };
   });
   expect(bar.height > 40 && bar.bottom <= bar.viewport + 1, `tab bar is off screen (${JSON.stringify(bar)})`);
   expect(bar.scrollW <= bar.innerW + 1, `page scrolls sideways (${bar.scrollW} > ${bar.innerW})`);
-  await page.screenshot({ path: `${OUT}/home.png` });
+  await page.screenshot({ path: `${OUT}/standings.png` });
 });
 
-await check("Home shows your summary, last game, monthly points and the profit podium", async () => {
-  await sleep(1500);
-  await visible('[data-testid="text-personal-net"]');
-  await visible('[data-testid="card-my-night"]');
-  await visible('[data-testid="card-home-monthly-points"]');
-  await visible('[data-testid="card-home-standings"]');
-  const homeOrder = await testIdsInOrder(/^(card-my-night|card-home-monthly-points|card-home-standings)$/);
-  expect(homeOrder.join() === "card-my-night,card-home-monthly-points,card-home-standings", `Home order was ${homeOrder.join(", ")}`);
-  const tabs = await page.evaluate(() =>
-    [...document.querySelectorAll('[data-testid="nav-bottom-tabs"] button')].map((button) => button.textContent.trim()),
-  );
-  expect(tabs.join(",") === "Home,Record,Leaderboard,Games,Me", `tabs were ${tabs.join(", ")}`);
-  const gone = await page.evaluate(() => ({
-    chart: !!document.querySelector('[data-testid="card-home-results"]'),
-    tournament: !!document.querySelector('[data-testid="card-latest-tournament"]'),
-    season: !!document.querySelector('[data-testid="card-season"]'),
-    buzz: !!document.querySelector('[data-testid="card-club-buzz"]'),
-    history: !!document.querySelector('[data-testid="button-show-history-chart"]'),
-    banner: !!document.querySelector('[data-testid="banner-live-game"]'),
-  }));
-  expect(!gone.chart && !gone.tournament && !gone.season && !gone.buzz && !gone.history && !gone.banner, `Home still has extra cards ${JSON.stringify(gone)}`);
-  const podiums = await page.evaluate(() => document.querySelectorAll('[data-testid="podium"]').length);
-  expect(podiums === 2, `expected the monthly points and profit podiums, found ${podiums}`);
-  await page.screenshot({ path: `${OUT}/home.png` });
+await check("Standings has a podium, a ranked list, months and club points", async () => {
+  // Club points are monthly, so the toggle is on a month.
+  await tap('[data-testid="seg-points"]');
+  await visible('[data-testid="list-standings"]');
+  await tap('[data-testid="seg-money"]');
+  await tap('[data-testid="period-ALL"]');
+  await visible('[data-testid="podium"]');
+  expect((await count('[data-testid^="standing-"]')) >= 4, "fewer than 4 players ranked for all time");
 });
 
-await check("Home states your last tournament finish", async () => {
-  const night = await page.$eval('[data-testid="card-my-night"]', (node) => node.innerText);
-  expect(/your last tournament/i.test(night), `last game was not the tournament: ${night.replace(/\s+/g, " ").slice(0, 160)}`);
-  expect(/1st of 4/.test(night), `finish line was ${night.match(/\d+(?:st|nd|rd|th) of \d+/)?.[0] ?? "missing"}`);
+await check("tapping a ranked player opens their profile, and back returns", async () => {
+  await tap('[data-testid="standing-1"]');
+  await visible('[data-testid="card-profile"]');
+  const name = await page.$eval('[data-testid="text-profile-name"]', (n) => n.textContent);
+  expect(name && name.length > 1, "profile has no name");
+  await page.screenshot({ path: `${OUT}/profile.png` });
+  await back();
+  await visible('[data-testid="list-standings"]');
 });
 
-await check("a live night replaces the summary with the banner, and closing brings it back", async () => {
-  const started = await page.evaluate(async () => {
-    const response = await fetch("/api/poker/live-session/start", { method: "POST", credentials: "include" });
-    return response.status;
-  });
-  expect(started === 200 || started === 201, `start returned ${started}`);
-  await page.reload({ waitUntil: "networkidle2" });
-  await visible('[data-testid="banner-live-game"]');
-  await visible('[data-testid="card-home-standings"]');
-  const hidden = await page.evaluate(() => ({
-    summary: !!document.querySelector('[data-testid="text-personal-net"]'),
-    night: !!document.querySelector('[data-testid="card-my-night"]'),
-  }));
-  expect(!hidden.summary && !hidden.night, `summary still showing ${JSON.stringify(hidden)}`);
-  const ended = await page.evaluate(async () => {
-    const response = await fetch("/api/poker/live-session/end", { method: "POST", credentials: "include" });
-    return response.status;
-  });
-  expect(ended === 200, `close returned ${ended}`);
-  await page.reload({ waitUntil: "networkidle2" });
-  await visible('[data-testid="text-personal-net"]');
-  await visible('[data-testid="card-my-night"]');
-  const banner = await page.$('[data-testid="banner-live-game"]');
-  expect(banner === null, "the live banner stayed after the empty night was discarded");
+await check("Games lists cash games and the tournament, and a game opens its results", async () => {
+  await home();
+  await tap('[data-testid="tab-games"]');
+  await visible('[data-testid^="game-c"]');
+  expect((await count('[data-testid^="game-c"]')) === 3, "expected 3 cash games");
+  expect((await count('[data-testid^="game-t"]')) === 1, "expected 1 tournament");
+  await tap('[data-testid="seg-tournament"]');
+  expect((await count('[data-testid^="game-c"]')) === 0, "the tournament filter still shows cash games");
+  await tap('[data-testid^="game-t"]');
+  await visible('[data-testid="list-results"]');
+  await waitForText(/Browse Freezeout/);
+  await page.screenshot({ path: `${OUT}/tournament.png` });
+  await back();
+  await tap('[data-testid="seg-all"]');
+  await tap('[data-testid^="game-c"]');
+  await visible('[data-testid="list-results"]');
+  await back();
 });
 
-await check("Games opens on All and lists games", async () => {
-  await page.tap('[data-testid="tab-sessions"]');
-  await visible('[data-testid="section-games"]');
-  const pressed = await page.evaluate(
-    () => [...document.querySelectorAll('[aria-label="Game type"] button[aria-pressed="true"]')].map((b) => b.textContent),
-  );
-  expect(pressed.length === 1 && /^All/.test(pressed[0].trim()), `selected: ${pressed.join("|")}`);
-  await visible('[data-testid^="card-session-"]');
-  await page.screenshot({ path: `${OUT}/games.png` });
-});
-
-await check("Games has one heading and a player search that narrows the list", async () => {
-  const h1 = await page.evaluate(() => document.querySelectorAll("h1").length);
-  expect(h1 === 1, `expected one h1, found ${h1}`);
-  const before = await page.evaluate(() => document.querySelectorAll('[data-testid="grid-all-games"] > div').length);
-  await page.type('[data-testid="input-games-search"]', "zzzz-nobody");
-  await sleep(300);
-  const none = await page.evaluate(() => document.querySelectorAll('[data-testid="grid-all-games"] > div').length);
-  expect(none === 0, `search for a missing player still shows ${none} games`);
-  // Clear it the way a person would: select all the text, then delete it.
-  await page.$eval('[data-testid="input-games-search"]', (input) => {
-    input.focus();
-    input.select();
-  });
-  await page.keyboard.press("Backspace");
-  await sleep(300);
-  const after = await page.evaluate(() => document.querySelectorAll('[data-testid="grid-all-games"] > div').length);
-  expect(after === before, `clearing the search should restore ${before} games, found ${after}`);
-});
-
-await check("a tournament opens its detail with results", async () => {
-  if (dashboard.tournaments.length === 0) return "no tournaments to open";
-  await page.evaluate(() => document.querySelector('[data-testid^="card-tournament-club-"] button')?.click());
-  await visible('[data-testid="section-tournament-detail"]');
-  const rows = await page.evaluate(() => document.querySelectorAll('[data-testid="list-tournament-results"] li').length);
-  expect(rows > 0, "no result rows");
-  return `${rows} results`;
-});
-
-await check("leaderboard: both podiums, then the full tables, then the extras", async () => {
-  await page.tap('[data-testid="tab-months"]');
-  await visible('[data-testid="section-period-leaderboards"]');
-  await visible('[data-testid="card-points-podium"]');
-  const label = await page.$eval('[data-testid="text-leaderboard-label"]', (node) => node.textContent.trim());
-  expect(label === "Leaderboard", `the table label was "${label}"`);
-  const ids = await testIdsInOrder(/^(card-podium|card-points-podium|section-points-leaderboard|details-leaderboard-bars)$/);
-  expect(
-    ids.join() === "card-podium,card-points-podium,section-points-leaderboard,details-leaderboard-bars",
-    `order was ${ids.join(", ")}`,
-  );
-  await visible('[data-testid="card-season"]');
-  await visible('[data-testid="button-show-history-chart"]');
-  const buzz = await page.$('[data-testid="card-club-buzz"]');
-  expect(buzz === null, "club buzz should live on the Club tab");
-  await page.screenshot({ path: `${OUT}/leaderboard.png` });
-});
-
-await check("one filter drives both tables, and avatars are varied", async () => {
-  const kinds = await page.evaluate(async () => {
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    document.querySelector('[data-testid="button-global-earnings-scope-tournaments"]').click();
-    await wait(600);
-    const rows = [...document.querySelectorAll('[data-testid="list-points"] li')].map((li) => li.innerText);
-    const presets = new Set(
-      [...document.querySelectorAll('[data-testid="list-points"] svg linearGradient')].map((g) => (g.id.match(/^av-([a-z]+)-/) ?? [])[1]).filter(Boolean),
-    );
-    document.querySelector('[data-testid="button-global-earnings-scope-all"]').click();
-    return { rows, presets: presets.size };
-  });
-  if (kinds.rows.length) {
-    expect(kinds.rows.every((row) => /tournament/i.test(row)), "tournament-only filter still shows cash nights in club points");
+await check("You, rules, members, invite, settings, import and jackpot open for the owner", async () => {
+  await home();
+  await tap('[data-testid="tab-standings"]');
+  await tap('[data-testid="button-open-you"]');
+  await visible('[data-testid="card-you"]');
+  for (const [menu, proof] of [
+    ["menu-rules", "text-club-rules"],
+    ["menu-members", "list-members"],
+    ["menu-invite", "invite-qr"],
+    ["menu-settings", "button-save-settings"],
+    ["menu-data", "panel-club-data"],
+    ["menu-jackpot", "text-jackpot-total"],
+    ["menu-account", "text-account-email"],
+  ]) {
+    await tap(`[data-testid="${menu}"]`);
+    await visible(`[data-testid="${proof}"]`);
+    await back();
+    await visible('[data-testid="card-you"]');
   }
-  expect(kinds.presets >= 2 || kinds.rows.length < 4, `only ${kinds.presets} different default pictures in the points list`);
+  const link = await page.$('[data-testid="menu-platform"]');
+  expect(!link, "a club owner should not see the site usage link");
 });
 
-await check("no text is smaller than 11px on the main pages", async () => {
-  const tiny = await page.evaluate(() =>
-    [...document.querySelectorAll("p, span, li, dt, dd, label, button, h1, h2, h3")]
-      .filter((e) => e.childElementCount === 0 && e.textContent.trim() && !e.closest(".sr-only") && e.getBoundingClientRect().width > 0)
-      .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 10.9)
-      .map((e) => e.textContent.trim().slice(0, 30)),
-  );
-  expect(tiny.length === 0, `${tiny.length} tiny text items, e.g. ${tiny.slice(0, 3).join(" | ")}`);
+let inviteCode = "";
+await check("the owner makes an invite link with a QR code", async () => {
+  await home();
+  await tap('[data-testid="button-open-you"]');
+  await tap('[data-testid="menu-invite"]');
+  await visible('[data-testid="invite-qr"]');
+  if (await page.$('[data-testid="button-new-invite"]')) await tap('[data-testid="button-new-invite"]');
+  await visible('[data-testid^="invite-"] svg');
+  inviteCode = await page.$eval('[data-testid^="invite-"]:not([data-testid="invite-qr"])', (node) => node.getAttribute("data-testid").replace("invite-", ""));
+  expect(/^[A-Z0-9]{4,}$/.test(inviteCode), `odd invite code ${inviteCode}`);
+  await page.screenshot({ path: `${OUT}/invite.png` });
+  await back();
 });
 
-await check("tapping a podium name opens that player's profile", async () => {
-  await page.tap('[data-testid="card-podium"] [data-testid="podium-name-1"]');
-  await visible('[data-testid="metric-player-profit"]');
-  const title = await page.$eval('[data-testid="text-page-title-profile"]', (node) => node.textContent.trim());
-  expect(title === "Profile", `profile title was "${title}"`);
-  const order = await testIdsInOrder(/^(metric-player-profit|card-points-breakdown)$/);
-  expect(order[0] === "metric-player-profit", `profit should come first: ${order.join(", ")}`);
+await check("a live cash game: seat players, buy in, cash out, change an entry with a reason, finish", async () => {
+  await home();
+  await tap('[data-testid="tab-record"]');
+  await tap('[data-testid="record-cash"]');
+  for (const name of ["Ann", "Bo"]) await tap(`[data-testid="seat-${name}"]`);
+  await tap('[data-testid="button-start-game"]');
+  await visible('[data-testid="live-table"]');
+  await visible('[data-testid="live-player-Bo"]');
+  await tap('[data-testid="rebuy-Ann"]');
+  await waitForText(/2 buy-ins/);
+  await tap('[data-testid="live-player-Ann"]');
+  await fill('[data-testid="input-amount"]', "50");
+  await tap('[data-testid="button-cash-out"]');
+  await visible('[data-testid="sheet-player"]', 5000).then(() => sleep(400)).catch(() => undefined);
+  await page.screenshot({ path: `${OUT}/live.png` });
+
+  await tap('[data-testid="button-live-menu"]');
+  await tap('[data-testid="menu-live-log"]');
+  await visible('[data-testid="list-log"]');
+  // The newest entry is Ann's cash-out. Changing it needs a reason.
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid="list-log"] button')].find((b) => b.textContent === "Change").click());
+  await visible('[data-testid="sheet-edit-entry"]');
+  await fill("#edit-amount", "45");
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid="sheet-edit-entry"] button')].find((b) => /Save change/.test(b.textContent)).click());
+  await visible('[data-testid="sheet-edit-entry"] [data-testid="text-error"]');
+  await fill('[data-testid="input-edit-reason"]', "Wrong amount");
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid="sheet-edit-entry"] button')].find((b) => /Save change/.test(b.textContent)).click());
+  await waitForText(/changed: Wrong amount/);
+
+  // Removing an entry asks why, too.
+  const before = await count('[data-testid^="remove-"]');
+  await page.$$eval('[data-testid^="remove-"]', (nodes) => nodes[nodes.length - 1].click());
+  await tap('[data-testid="button-confirm"]');
+  await visible('[data-testid="sheet-confirm"] [role="alert"]');
+  await fill('[data-testid="input-reason"]', "Entered by mistake");
+  await tap('[data-testid="button-confirm"]');
+  await page.waitForFunction((n) => document.querySelectorAll('[data-testid^="remove-"]').length === n - 1, { timeout: 10000 }, before);
+  const log = await api("/api/poker/live-activity/history", { jar: browseJar });
+  expect(log.ok, `history ${log.status}`);
+  await back();
+
+  await tap('[data-testid="button-finish-game"]');
+  await visible('[data-testid="sheet-finish"]');
+  await chooseGap();
+  await tap('[data-testid="button-save-game"]');
+  await visible('[data-testid="tab-games"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-c"]').length === 4, { timeout: 15000 });
 });
 
-await check("Live ledger and Club pages load", async () => {
-  await page.tap('[data-testid="tab-live"]');
-  await openTable(page);
-  await visible('[data-testid="section-live-ledger"]');
-  await page.tap('[data-testid="tab-account"]');
-  await visible('[data-testid="button-me-rules"]');
-  await page.tap('[data-testid="button-me-rules"]');
-  await visible('[data-testid="section-guidelines"]');
-  await visible('[data-testid="section-members"]');
-  await visible('[data-testid="section-invites"]');
-  await visible('[data-testid="button-copy-invite"]');
-  await visible('[data-testid="button-share-invite"]');
-  await visible('[data-testid="button-invite-qr"]');
-  await visible('[data-testid="section-club-jackpot"]');
-  await visible('[data-testid="card-club-buzz"]');
-  const leakedAdmin = await page.$('[data-testid="section-admin"]');
-  expect(leakedAdmin === null, "admin tools should not be on the Club tab");
-  const clubOrder = await testIdsInOrder(/^(card-club-buzz|section-invites|section-guidelines|section-club-jackpot|section-members)$/);
-  expect(
-    clubOrder.join() === "card-club-buzz,section-invites,section-guidelines,section-club-jackpot,section-members",
-    `Club order was ${clubOrder.join(", ")}`,
-  );
-  await page.tap('[data-testid="button-open-club-admin"]');
-  await visible('[data-testid="section-admin"]');
-  await visible('[data-testid="section-admin-people"]');
-  await visible('[data-testid="section-admin-setup"]');
-  await visible('[data-testid="section-admin-settings"]');
-  await visible('[data-testid="section-admin-danger"]');
-  await visible('[data-testid="section-import"]');
-  await visible('[data-testid="section-import-tournaments"]');
-  await visible('[data-testid="link-export-csv"]');
-  await visible('[data-testid="link-export-tournament-log"]');
-  await visible('[data-testid="link-export-tournament-results"]');
-  await visible('[data-testid="section-delete-club"]');
-  const dangerOpen = await page.$eval('[data-testid="section-admin-danger"]', (node) => node.open);
-  expect(dangerOpen === false, "club danger should start collapsed");
-  await page.tap('[data-testid="button-admin-back"]');
-  await visible('[data-testid="button-reset-invite"]');
+await check("the latest game can be reopened at the table and finished again", async () => {
+  await home();
+  await tap('[data-testid="tab-games"]');
+  await tap('[data-testid^="game-c"]');
+  await tap('[data-testid="button-game-menu"]');
+  await tap('[data-testid="button-reopen-game"]');
+  await tap('[data-testid="button-confirm"]');
+  await visible('[data-testid="button-finish-game"]');
+  await tap('[data-testid="button-finish-game"]');
+  await chooseGap();
+  await tap('[data-testid="button-save-game"]');
+  await visible('[data-testid="tab-games"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-c"]').length === 4, { timeout: 15000 });
 });
 
-await check("Me loads from the avatar menu and has no admin tools", async () => {
-  await page.tap('[data-testid="button-mobile-dashboard-menu"]');
-  await visible('[data-testid="menu-open-account"]');
-  const menuLabel = await page.$eval('[data-testid="menu-open-account"]', (node) => node.textContent);
-  expect(/Me/.test(menuLabel) && !/admin/i.test(menuLabel), `menu label was ${menuLabel}`);
-  await page.tap('[data-testid="menu-open-account"]');
-  await visible('[data-testid="section-account"]');
-  await visible('[data-testid="form-change-password"]');
-  await visible('[data-testid="section-delete-account"]');
-  await visible('[data-testid="section-switch-club"]');
-  const leaked = await page.evaluate(() => ({
-    admin: !!document.querySelector('[data-testid="section-admin"]'),
-    reset: !!document.querySelector('[data-testid="button-reset-invite"]'),
-    settings: !!document.querySelector('[data-testid="panel-club-settings"]'),
-    setup: !!document.querySelector('[data-testid="panel-club-data"]'),
-    deleteClub: !!document.querySelector('[data-testid="section-delete-club"]'),
-    invites: !!document.querySelector('[data-testid="section-invites"]'),
-  }));
-  expect(!leaked.admin && !leaked.reset && !leaked.settings && !leaked.setup && !leaked.deleteClub && !leaked.invites, `Me still shows admin tools ${JSON.stringify(leaked)}`);
+await check("discarding a live game records nothing", async () => {
+  await home();
+  await tap('[data-testid="tab-record"]');
+  await tap('[data-testid="record-cash"]');
+  for (const name of ["Cy", "Di"]) await tap(`[data-testid="seat-${name}"]`);
+  await tap('[data-testid="button-start-game"]');
+  await visible('[data-testid="live-player-Di"]');
+  await tap('[data-testid="button-live-menu"]');
+  await tap('[data-testid="button-discard-game"]');
+  await tap('[data-testid="button-confirm"]');
+  await visible('[data-testid="record-cash"]');
+  const dash = await (await api("/api/poker/dashboard", { jar: browseJar })).json();
+  expect(dash.sessions.filter((s) => s.eventType !== "tournament").length === 4, `expected 4 cash games, got ${dash.sessions.length}`);
 });
 
-await check("a member sees Members and the invite, and cannot reset it or see Admin", async () => {
-  const stamp = Date.now();
-  const owner = cookieJar();
+await check("a live tournament with top-ups and knockouts saves its prizes", async () => {
+  await home();
+  await tap('[data-testid="tab-record"]');
+  await tap('[data-testid="record-tournament"]');
+  await tap('[data-testid="topup-10"]');
+  for (const name of ["Ann", "Bo", "Cy"]) await tap(`[data-testid="seat-${name}"]`);
+  await tap('[data-testid="button-start-game"]');
+  await visible('[data-testid="list-still-in"]');
+  await tap('[data-testid="topup-Ann"]');
+  for (const name of ["Cy", "Bo", "Vera Viewer"]) {
+    await tap(`[data-testid="bust-${name}"]`);
+    await tap('[data-testid="ko-Ann"]');
+    await sleep(200);
+  }
+  await tap('[data-testid="button-tourney-results"]');
+  await visible('[data-testid="list-tourney-results"]');
+  await page.screenshot({ path: `${OUT}/tournament-results.png` });
+  await tap('[data-testid="button-save-tourney"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-t"]').length === 2, { timeout: 15000 });
+  const dash = await (await api("/api/poker/dashboard", { jar: browseJar })).json();
+  const saved = dash.tournaments.find((t) => t.title !== "Browse Freezeout");
+  expect(saved && saved.totalCollected === 90, `expected 4 x $20 + one $10 top-up, got ${saved?.totalCollected}`);
+  const ann = saved.results.find((r) => r.player === "Ann");
+  expect(ann.finishPlace === 1 && ann.topUp === true && ann.knockouts === 3, `Ann's result: ${JSON.stringify(ann)}`);
+});
+
+await check("an admin edits a cash game from its notes and deletes a tournament", async () => {
+  await home();
+  await tap('[data-testid="tab-games"]');
+  await tap('[data-testid="seg-cash"]');
+  const last = await page.$$('[data-testid^="game-c"]');
+  await last[last.length - 1].click();
+  await tap('[data-testid="button-game-menu"]');
+  await tap('[data-testid="button-edit-game"]');
+  await visible('[data-testid="list-note-rows"]');
+  await tap('[data-testid="button-save-night"]');
+  await visible('[data-testid="list-results"], [data-testid="tab-games"]');
+  await sleep(500);
+  await page.goto(`${BASE}/dashboard?view=sessions`, { waitUntil: "networkidle2" });
+  await tap('[data-testid="seg-tournament"]');
+  const cards = await page.$$('[data-testid^="game-t"]');
+  await cards[0].click();
+  await tap('[data-testid="button-game-menu"]');
+  await tap('[data-testid="button-delete-game"]');
+  await tap('[data-testid="button-confirm"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-t"]').length === 1, { timeout: 15000 });
+});
+
+const memberEmail = `member-${Date.now()}@example.com`;
+await check("a member joins with the invite and sees the club read-only", async () => {
   const member = cookieJar();
-  const origin = { origin: BASE };
-  const password = "smoke-test-pass-9";
-  const email = `ned-${stamp}@example.com`;
-  expect((await api("/api/identity/sign-up/email", { jar: owner, method: "POST", headers: origin, body: { name: "Ada Admin", email: `ada-${stamp}@example.com`, password } })).ok, "owner sign-up failed");
-  expect((await api("/api/clubs", { jar: owner, method: "POST", body: { name: `Member View ${stamp}`, playerName: "Ada Admin" } })).status === 201, "club not created");
-  const shared = await (await api("/api/clubs/current/invite", { jar: owner })).json();
-  const code = shared.invites.find((invite) => invite.usable)?.code;
-  expect(code, "the new club has no invite link");
-  expect((await api("/api/identity/sign-up/email", { jar: member, method: "POST", headers: origin, body: { name: "Ned Member", email, password } })).ok, "member sign-up failed");
-  expect((await api(`/api/invites/${code}/accept`, { jar: member, method: "POST", body: { name: "Ned Member" } })).ok, "member could not join");
+  expect((await api("/api/identity/sign-up/email", { jar: member, method: "POST", headers: { origin: BASE }, body: { name: "Mia Member", email: memberEmail, password: viewerPassword } })).ok, "member sign-up failed");
+  const preview = await (await api(`/api/invites/${inviteCode}`, { jar: member })).json();
+  const ann = preview.claimable.find((p) => p.displayName === "Di");
+  const joined = await api(`/api/invites/${inviteCode}/accept`, { jar: member, method: "POST", body: ann ? { claimPlayerId: ann.id } : { name: "Mia Member" } });
+  expect(joined.ok, `accept ${joined.status}`);
 
   const context = await browser.createBrowserContext();
-  const phone = await context.newPage();
-  await closeWrappedPopup(phone);
-  await phone.setViewport(PHONE);
-  phone.on("pageerror", (error) => pageErrors.push(error.message));
-  const wait = (selector) => phone.waitForSelector(selector, { timeout: 15000 });
-  await phone.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  await wait('[data-testid="input-email"]');
-  await phone.type('[data-testid="input-email"]', email);
-  await phone.type('[data-testid="input-password"]', password);
-  await phone.tap('[data-testid="button-account-submit"]');
-  await wait('[data-testid="tab-account"]');
-  // Home is still filling in right after sign-in and can swallow the first tap, so retry it.
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    await phone.tap('[data-testid="tab-account"]');
-    try {
-      await phone.waitForSelector('[data-testid="button-me-rules"]', { timeout: 5000 });
-      break;
-    } catch {
-      /* tap again */
-    }
-  }
-  await wait('[data-testid="button-me-rules"]');
-  await phone.tap('[data-testid="button-me-rules"]');
-  await wait('[data-testid="section-members"]');
-  await wait('[data-testid="button-copy-invite"]');
-  await wait('[data-testid="button-invite-qr"]');
-  const club = await phone.evaluate(() => ({
-    reset: !!document.querySelector('[data-testid="button-reset-invite"]'),
-    admin: !!document.querySelector('[data-testid="section-admin"]') || !!document.querySelector('[data-testid="button-open-club-admin"]'),
-    copy: !!document.querySelector('[data-testid="button-copy-invite"]'),
-    share: !!document.querySelector('[data-testid="button-share-invite"]'),
-    members: !!document.querySelector('[data-testid="section-members"]'),
-    settings: !!document.querySelector('[data-testid="panel-club-settings"]'),
-    setup: !!document.querySelector('[data-testid="panel-club-data"]'),
-  }));
-  expect(club.copy && club.share && club.members, "a member cannot see Members or the invite");
-  expect(!club.reset && !club.admin && !club.settings && !club.setup, `a member sees admin tools ${JSON.stringify(club)}`);
-  await phone.tap('[data-testid="button-mobile-dashboard-menu"]');
-  await wait('[data-testid="menu-open-account"]');
-  await phone.tap('[data-testid="menu-open-account"]');
-  await wait('[data-testid="section-account"]');
-  await wait('[data-testid="section-delete-account"]');
-  const mine = await phone.evaluate(() => ({
-    admin: !!document.querySelector('[data-testid="section-admin"]'),
-    reset: !!document.querySelector('[data-testid="button-reset-invite"]'),
-    settings: !!document.querySelector('[data-testid="panel-club-settings"]'),
-  }));
-  expect(!mine.admin && !mine.reset && !mine.settings, `Me shows admin items ${JSON.stringify(mine)}`);
-  await context.close();
-});
-
-await check("a club owner does not see site usage, and the old admin page is gone", async () => {
-  const context = await browser.createBrowserContext();
-  const adminPage = await context.newPage();
-  await adminPage.setViewport({ width: 1280, height: 900 });
-  adminPage.on("pageerror", (error) => pageErrors.push(error.message));
+  const phone = await newPage(context);
   try {
-    await adminPage.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-    await adminPage.waitForSelector('[data-testid="input-email"]');
-    await adminPage.type('[data-testid="input-email"]', viewerEmail);
-    await adminPage.type('[data-testid="input-password"]', viewerPassword);
-    await adminPage.click('[data-testid="button-account-submit"]');
-    await adminPage.waitForSelector('[data-testid="button-open-account"]', { timeout: 15000 });
-    const link = await adminPage.$('[data-testid="link-platform-usage"]');
-    expect(!link, "a club owner should not see the usage link");
-    await adminPage.goto(`${BASE}/admin`, { waitUntil: "networkidle2" });
-    await adminPage.waitForSelector("h1", { timeout: 15000 });
-    const state = await adminPage.evaluate(() => ({
-      text: document.body.innerText,
-      usage: !!document.querySelector('[data-testid="section-platform-usage"]'),
-      health: !!document.querySelector('[data-testid="section-admin-health"]'),
-      danger: !!document.querySelector('[data-testid="section-admin-danger"]'),
-    }));
-    expect(/404/.test(state.text), "a club owner should get a not-found page");
-    expect(!state.usage && !state.health && !state.danger, "the old admin page is still there");
-    await adminPage.screenshot({ path: `${OUT}/admin-denied.png` });
+    await signIn(phone, memberEmail, viewerPassword);
+    await tap('[data-testid="button-open-you"]', phone);
+    await visible('[data-testid="menu-members"]', 15000, phone);
+    expect(!(await phone.$('[data-testid="menu-settings"]')) && !(await phone.$('[data-testid="menu-data"]')), "a member sees admin menus");
+    await tap('[data-testid="menu-members"]', phone);
+    await visible('[data-testid="list-members"]', 15000, phone);
+    expect(!(await phone.$('[data-testid="input-add-player"]')), "a member can add players");
+    await back(phone);
+    await tap('[data-testid="menu-invite"]', phone);
+    await visible('[data-testid="invite-qr"] svg', 15000, phone);
+    expect(!(await phone.$('[data-testid="button-revoke-invite"]')), "a member can turn off the invite");
+    await phone.goto(`${BASE}/dashboard?view=sessions`, { waitUntil: "networkidle2" });
+    await tap('[data-testid^="game-c"]', phone);
+    await visible('[data-testid="list-results"]', 15000, phone);
+    expect(!(await phone.$('[data-testid="button-game-menu"]')), "a member can edit or delete games");
+    await tap('[data-testid="button-back"]', phone);
+    await tap('[data-testid="tab-record"]', phone);
+    await sleep(800);
+    expect(!(await phone.$('[data-testid="record-notes"]')) && !(await phone.$('[data-testid="record-finished"]')), "a member sees admin-only recording");
+    await phone.screenshot({ path: `${OUT}/member-record.png` });
   } finally {
     await context.close();
   }
+});
+
+await check("a club owner does not see site usage at /admin", async () => {
+  await page.goto(`${BASE}/admin`, { waitUntil: "networkidle2" });
+  await page.waitForSelector("h1", { timeout: 15000 });
+  const state = await page.evaluate(() => ({ text: document.body.innerText, usage: !!document.querySelector('[data-testid="section-platform-usage"]') }));
+  expect(/404/.test(state.text) && !state.usage, "a club owner should get a not-found page");
 });
 
 await check("the platform owner sees usage across clubs and cannot change them from the page", async () => {
@@ -1181,15 +1119,10 @@ await check("the platform owner sees usage across clubs and cannot change them f
   expect(platformEmail.includes("@"), "start the API with PLATFORM_ADMIN_EMAILS set, and pass the same value to smoke");
   const origin = { origin: BASE };
   const password = "smoke-test-pass-9";
-  const viewer = cookieJar();
-  expect((await api("/api/identity/sign-in/email", { jar: viewer, method: "POST", headers: origin, body: { email: viewerEmail, password: viewerPassword } })).ok, "viewer sign-in failed");
-  expect((await api("/api/poker/usage", { jar: viewer, method: "POST", body: { section: "live", pageView: true, activeSeconds: 15 } })).status === 202, "could not record usage");
+  expect((await api("/api/poker/usage", { jar: browseJar, method: "POST", body: { section: "live", pageView: true, activeSeconds: 15 } })).status === 202, "could not record usage");
 
   const owner = cookieJar();
-  const signedUp = await api("/api/identity/sign-up/email", {
-    jar: owner, method: "POST", headers: origin,
-    body: { name: "Platform Owner", email: platformEmail, password },
-  });
+  const signedUp = await api("/api/identity/sign-up/email", { jar: owner, method: "POST", headers: origin, body: { name: "Platform Owner", email: platformEmail, password } });
   if (!signedUp.ok) {
     expect((await api("/api/identity/sign-in/email", { jar: owner, method: "POST", headers: origin, body: { email: platformEmail, password } })).ok, `platform sign-in ${signedUp.status}`);
   }
@@ -1203,547 +1136,30 @@ await check("the platform owner sees usage across clubs and cannot change them f
   const payload = await usage.json();
   expect(payload.clubs.some((club) => club.name === "Browse Club"), "usage did not include the other club");
   expect(!JSON.stringify(payload).includes("@"), "usage included an email address");
-  const browse = payload.clubs.find((club) => club.name === "Browse Club");
-  const vera = browse.members.find((member) => member.name === "Vera Viewer");
-  expect(vera && vera.sections.some((section) => section.section === "live" && section.activeSeconds >= 15), "the other club's Live time is missing");
 
   const context = await browser.createBrowserContext();
-  const phone = await context.newPage();
-  await closeWrappedPopup(phone);
-  await phone.setViewport(PHONE);
-  phone.on("pageerror", (error) => pageErrors.push(error.message));
+  const phone = await newPage(context);
   try {
-  await phone.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  await phone.waitForSelector('[data-testid="input-email"]');
-  await phone.type('[data-testid="input-email"]', platformEmail);
-  await phone.type('[data-testid="input-password"]', password);
-  await phone.tap('[data-testid="button-account-submit"]');
-  await phone.waitForSelector('[data-testid="link-platform-usage"], [data-testid="button-mobile-dashboard-menu"]', { timeout: 15000 });
-  if (await phone.$('[data-testid="button-mobile-dashboard-menu"]')) {
-    await phone.tap('[data-testid="button-mobile-dashboard-menu"]');
-    await phone.waitForSelector('[data-testid="menu-platform-usage"]');
-  } else {
-    expect(await phone.$('[data-testid="link-platform-usage"]'), "an empty club should still show the usage link");
-  }
-  await phone.goto(`${BASE}/admin`, { waitUntil: "networkidle2" });
-  await phone.waitForSelector('[data-testid="section-platform-usage"]', { timeout: 15000 });
-  const pageState = await phone.evaluate(() => ({
-    clubs: [...document.querySelectorAll("[data-testid^=text-platform-club-]")].map((node) => node.textContent),
-    note: document.querySelector('[data-testid="text-platform-readonly"]')?.textContent ?? "",
-    forms: document.querySelectorAll("form").length,
-    buttons: [...document.querySelectorAll("button")].map((node) => node.textContent ?? ""),
-    danger: !!document.querySelector('[data-testid="section-admin-danger"]'),
-    text: document.body.innerText,
-  }));
-  expect(pageState.clubs.includes("Browse Club"), `clubs on the page: ${pageState.clubs.join(", ")}`);
-  expect(/View only/.test(pageState.note), "the page should say it is view only");
-  expect(pageState.text.includes("Vera Viewer") && /Live/.test(pageState.text), "the other club's member and section are missing");
-  expect(!pageState.text.includes(viewerEmail), "the page shows an email address");
-  expect(pageState.forms === 0 && !pageState.danger, "the usage page still has the old admin tools");
-  expect(!pageState.buttons.some((label) => /delete|reset|save|merge|import/i.test(label)), `unexpected controls: ${pageState.buttons.join(" | ")}`);
-  await phone.screenshot({ path: `${OUT}/platform-usage.png`, fullPage: true });
+    await signIn(phone, platformEmail, password);
+    await tap('[data-testid="button-open-you"]', phone);
+    await visible('[data-testid="menu-platform"]', 15000, phone);
+    await phone.goto(`${BASE}/admin`, { waitUntil: "networkidle2" });
+    await phone.waitForSelector('[data-testid="section-platform-usage"]', { timeout: 15000 });
+    const pageState = await phone.evaluate(() => ({
+      clubs: [...document.querySelectorAll("[data-testid^=text-platform-club-]")].map((node) => node.textContent),
+      note: document.querySelector('[data-testid="text-platform-readonly"]')?.textContent ?? "",
+      forms: document.querySelectorAll("form").length,
+      buttons: [...document.querySelectorAll("button")].map((node) => node.textContent ?? ""),
+      text: document.body.innerText,
+    }));
+    expect(pageState.clubs.includes("Browse Club"), `clubs on the page: ${pageState.clubs.join(", ")}`);
+    expect(/View only/.test(pageState.note), "the page should say it is view only");
+    expect(!pageState.text.includes(viewerEmail), "the page shows an email address");
+    expect(pageState.forms === 0, "the usage page has forms");
+    expect(!pageState.buttons.some((label) => /delete|reset|save|merge|import/i.test(label)), `unexpected controls: ${pageState.buttons.join(" | ")}`);
+    await phone.screenshot({ path: `${OUT}/platform-usage.png`, fullPage: true });
   } finally {
     await context.close();
-  }
-});
-
-await check("settle-up shows on Home, in Live and on the Games card, and ticking updates all three", async () => {
-  const sam = cookieJar();
-  const origin = { origin: BASE };
-  const email = `settle-${Date.now()}@example.com`;
-  const secret = "smoke-test-pass-9";
-  expect((await api("/api/identity/sign-up/email", { jar: sam, method: "POST", headers: origin, body: { name: "Sam Settle", email, password: secret } })).ok, "sign-up failed");
-  expect((await api("/api/clubs", { jar: sam, method: "POST", body: { name: "Settle Club", playerName: "Sam Settle" } })).status === 201, "club not created");
-  expect((await api("/api/poker/live-session/start", { jar: sam, method: "POST" })).ok, "could not start");
-  expect((await api("/api/poker/live-activity", { jar: sam, method: "POST", body: { action: "buy_in", amount: 10 } })).ok, "buy-in failed");
-  expect((await api("/api/poker/live-activity", { jar: sam, method: "POST", body: { action: "buy_in", amount: 10, attributedPlayer: "Ivy" } })).ok, "second buy-in failed");
-  expect((await api("/api/poker/live-activity", { jar: sam, method: "POST", body: { action: "cash_out", amount: 5 } })).ok, "cash-out failed");
-  expect((await api("/api/poker/live-activity", { jar: sam, method: "POST", body: { action: "cash_out", amount: 15, attributedPlayer: "Ivy" } })).ok, "second cash-out failed");
-  expect((await api("/api/poker/live-session/bank", { jar: sam, method: "PUT", body: { name: "Ivy" } })).ok, "bank not set");
-  expect((await api("/api/poker/live-session/end", { jar: sam, method: "POST" })).ok, "could not close");
-
-  const context = await browser.createBrowserContext();
-  const phone = await context.newPage();
-  await closeWrappedPopup(phone);
-  await phone.setViewport(PHONE);
-  phone.on("pageerror", (error) => pageErrors.push(error.message));
-  phone.on("response", (response) => { if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`); });
-  const wait = (selector) => phone.waitForSelector(selector, { timeout: 15000 });
-  const text = (selector) => phone.$eval(selector, (node) => node.innerText);
-  await phone.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  await wait('[data-testid="input-email"]');
-  await phone.type('[data-testid="input-email"]', email);
-  await phone.type('[data-testid="input-password"]', secret);
-  await phone.tap('[data-testid="button-account-submit"]');
-
-  await wait('[data-testid="card-settle-up"]');
-  expect(/You owe\s*\$5\.00/.test(await text('[data-testid="text-settle-owe"]')), "Home should say you owe $5.00");
-  await phone.screenshot({ path: `${OUT}/settle-home.png` });
-
-  await phone.tap('[data-testid="tab-live"]');
-  await openTable(phone);
-  await wait('[data-testid="section-settle-list"]');
-  expect(/Bank: Ivy/.test(await text('[data-testid="text-settle-bank"]')), "the settle list should name the bank");
-  await phone.screenshot({ path: `${OUT}/settle-live.png`, fullPage: true });
-  const ticks = await phone.$$eval('[data-testid^="checkbox-settled-"]', (nodes) => nodes.map((node) => node.getAttribute("data-testid")));
-  expect(ticks.length === 2, `expected two ticks, found ${ticks.length}`);
-  const mine = await phone.evaluateHandle(() => [...document.querySelectorAll('[data-testid^="row-settle-"]')].find((row) => /Sam Settle/.test(row.innerText)));
-  await (await mine.asElement().$('button[role="checkbox"]')).tap();
-  await phone.waitForFunction(() => /Settled/.test([...document.querySelectorAll('[data-testid^="row-settle-"]')].find((row) => /Sam Settle/.test(row.innerText))?.innerText ?? ""), { timeout: 15000 });
-  const sideways = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(sideways <= 1, `the Live page scrolls sideways on a phone (${sideways}px)`);
-
-  await phone.tap('[data-testid="tab-sessions"]');
-  await wait('[data-testid="badge-settle-1"]');
-  await phone.waitForFunction(() => /1 to settle/.test(document.querySelector('[data-testid="badge-settle-1"]')?.innerText ?? ""), { timeout: 15000 });
-
-  await phone.tap('[data-testid="tab-live"]');
-  await openTable(phone);
-  await wait('[data-testid="button-settle-all"]');
-  await phone.tap('[data-testid="button-settle-all"]');
-  await phone.waitForFunction(() => /Everyone has settled/.test(document.body.innerText), { timeout: 15000 });
-  await phone.tap('[data-testid="tab-sessions"]');
-  await phone.waitForFunction(() => /Settled/.test(document.querySelector('[data-testid="badge-settle-1"]')?.innerText ?? ""), { timeout: 15000 });
-  // Catching up a night: pick a past date on Live, then fill the night from pasted notes.
-  // Scrolled to the middle first so the fixed tab bar is never on top of what is tapped.
-  const tapCentered = async (selector) => {
-    await phone.$eval(selector, (node) => node.scrollIntoView({ block: "center" }));
-    await phone.tap(selector);
-  };
-  await phone.tap('[data-testid="tab-live"]');
-  await openTable(phone);
-  await wait('[data-testid="input-live-night-date"]');
-  await phone.$eval('[data-testid="input-live-night-date"]', (node) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    setter.call(node, "2026-01-10");
-    node.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await wait('[data-testid="button-start-live-session"]');
-  await tapCentered('[data-testid="button-start-live-session"]');
-  await wait('[data-testid="text-live-night-date"]');
-  expect(/10 Jan 2026/.test(await text('[data-testid="text-live-night-date"]')), "the past night's date should show on Live");
-  await wait('[data-testid="box-night-notes"]');
-  await tapCentered('[data-testid="box-night-notes"] summary');
-  await phone.type('[data-testid="input-night-notes"]', "Sam Settle - $10 -> $25\nIvy - $25 -> $10");
-  await tapCentered('[data-testid="button-night-notes-fill"]');
-  await phone.waitForSelector('[data-testid="table-night-notes"]', { timeout: 8000 }).catch(async () => {
-    await phone.screenshot({ path: `${OUT}/live-notes-failed.png`, fullPage: true });
-    throw new Error(`notes were not read: ${await phone.$eval('[data-testid="status-night-notes"]', (n) => n.innerText).catch(() => "no status shown")}`);
-  });
-  await tapCentered('[data-testid="button-notes-add"]');
-  await phone.waitForFunction(() => /Added 2 players to the ledger/.test(document.body.innerText), { timeout: 15000 });
-  await phone.waitForFunction(() => /4 entries/.test(document.querySelector('[data-testid="section-live-activity"]')?.innerText ?? ""), { timeout: 15000 });
-  const wide = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(wide <= 1, `the Live page scrolls sideways on a phone (${wide}px)`);
-  await phone.screenshot({ path: `${OUT}/live-notes.png`, fullPage: true });
-  await context.close();
-});
-
-await check("a jackpot payout and a tournament can be recorded from the Live tab", async () => {
-  const jar = cookieJar();
-  const origin = { origin: BASE };
-  const email = `payout-${Date.now()}@example.com`;
-  const secret = "smoke-test-pass-9";
-  expect((await api("/api/identity/sign-up/email", { jar, method: "POST", headers: origin, body: { name: "Ada Payout", email, password: secret } })).ok, "sign-up failed");
-  expect((await api("/api/clubs", { jar, method: "POST", body: { name: "Payout Club", playerName: "Ada Payout" } })).status === 201, "club not created");
-  expect((await api("/api/poker/live-session/start", { jar, method: "POST" })).ok, "could not start");
-  expect((await api("/api/poker/live-activity", { jar, method: "POST", body: { action: "buy_in", amount: 10 } })).ok, "buy-in failed");
-  expect((await api("/api/poker/live-activity", { jar, method: "POST", body: { action: "cash_out", amount: 6 } })).ok, "cash-out failed");
-  expect((await api("/api/clubs/current/ledger/resolution", { jar, method: "PUT", body: { mode: "jackpot" } })).ok, "jackpot choice refused");
-  expect((await api("/api/poker/live-session/end", { jar, method: "POST" })).ok, "could not close");
-
-  const context = await browser.createBrowserContext();
-  const phone = await context.newPage();
-  await closeWrappedPopup(phone);
-  try {
-    await phone.setViewport(PHONE);
-    phone.on("pageerror", (error) => pageErrors.push(error.message));
-    phone.on("response", (response) => { if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`); });
-    const wait = (selector) => phone.waitForSelector(selector, { timeout: 15000 });
-    // A control at the bottom of a long page can sit under the fixed tab bar, so scroll it clear and fall back to a DOM click.
-    const press = async (selector) => {
-      await wait(selector);
-      await phone.evaluate((sel) => {
-        const node = document.querySelector(sel);
-        node.scrollIntoView({ block: "center" });
-        const bar = document.querySelector('[data-testid="nav-bottom-tabs"]');
-        const rect = node.getBoundingClientRect();
-        const limit = bar ? bar.getBoundingClientRect().top - 16 : window.innerHeight - 16;
-        if (rect.bottom > limit) window.scrollBy(0, rect.bottom - limit);
-      }, selector);
-      try {
-        await phone.tap(selector);
-      } catch {
-        await phone.$eval(selector, (node) => node.click());
-      }
-    };
-    await phone.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-    await wait('[data-testid="input-email"]');
-    await phone.type('[data-testid="input-email"]', email);
-    await phone.type('[data-testid="input-password"]', secret);
-    await press('[data-testid="button-account-submit"]');
-    await wait('[data-testid="section-home-overview"]');
-    await press('[data-testid="tab-live"]');
-    await wait('[data-testid="text-jackpot-total"]');
-    await phone.waitForFunction(() => /4\.00/.test(document.querySelector('[data-testid="text-jackpot-total"]')?.textContent ?? ""), { timeout: 15000 });
-    await press('[data-testid="button-jackpot-open"]');
-    await wait('[data-testid="form-jackpot-payout"]');
-    await phone.select('[data-testid="input-jackpot-player"]', "Ada Payout");
-    // Scrolled to the middle first so the fixed tab bar is never on top of what is tapped.
-    await phone.$eval('[data-testid="input-jackpot-amount"]', (node) => node.scrollIntoView({ block: "center" }));
-    await phone.click('[data-testid="input-jackpot-amount"]');
-    await phone.type('[data-testid="input-jackpot-amount"]', "1");
-    await press('[data-testid="button-jackpot-payout"]');
-    await phone.waitForFunction(() => /3\.00/.test(document.querySelector('[data-testid="text-jackpot-total"]')?.textContent ?? ""), { timeout: 15000 });
-    await press('[data-testid="button-jackpot-history"]');
-    await phone.waitForFunction(() => /Ada Payout/.test(document.querySelector('[data-testid="list-jackpot-history"]')?.innerText ?? ""), { timeout: 15000 });
-    const sideways = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(sideways <= 1, `the jackpot card scrolls sideways on a phone (${sideways}px)`);
-
-    await openTable(phone);
-    await press('[data-testid="button-new-tournament"]');
-    await wait('[data-testid="section-record-tournament"]');
-    // Keystrokes into a field below the fold can miss the React input in headless Chrome.
-    // Set the value the same way the date field is set, then click Save directly.
-    const fill = (selector, value) => phone.$eval(selector, (node, next) => {
-      node.scrollIntoView({ block: "center" });
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(node, next);
-      node.dispatchEvent(new Event("input", { bubbles: true }));
-    }, value);
-    await fill('[data-testid="input-tournament-title"]', "Friday Freezeout");
-    await fill('[data-testid="input-tournament-buyin"]', "10");
-    await fill('[data-testid="input-tournament-name-0"]', "Ada Payout");
-    await fill('[data-testid="input-tournament-name-1"]', "Bo Payout");
-    const saveState = await phone.$eval('[data-testid="button-tournament-save"]', (node) => {
-      node.scrollIntoView({ block: "center" });
-      if (node.disabled) {
-        const read = (sel) => document.querySelector(sel)?.value ?? "";
-        return `save stayed disabled (title "${read('[data-testid="input-tournament-title"]')}", buy-in "${read('[data-testid="input-tournament-buyin"]')}", names "${read('[data-testid="input-tournament-name-0"]')}" / "${read('[data-testid="input-tournament-name-1"]')}")`;
-      }
-      node.click();
-      return "";
-    });
-    expect(saveState === "", saveState);
-    await phone.waitForFunction(() => {
-      const saved = document.querySelector('[data-testid="status-tournament-saved"]')?.innerText ?? "";
-      const failed = document.querySelector('[data-testid="status-tournament-error"]')?.innerText ?? "";
-      return /Tournament recorded/.test(saved) || failed.length > 0;
-    }, { timeout: 15000 });
-    const tournamentError = await phone.$eval('[data-testid="status-tournament-error"]', (node) => node.innerText).catch(() => "");
-    expect(tournamentError === "", `tournament save failed: ${tournamentError}`);
-    const wide = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(wide <= 1, `the tournament form scrolls sideways on a phone (${wide}px)`);
-    await phone.screenshot({ path: `${OUT}/live-jackpot-tournament.png`, fullPage: true });
-
-    await phone.evaluate(() => window.scrollTo(0, 0));
-    await press('[data-testid="tab-account"]');
-    await press('[data-testid="button-me-rules"]');
-    await press('[data-testid="button-open-club-admin"]');
-    await wait('[data-testid="section-admin-setup"]');
-    await wait('[data-testid="section-import"]');
-    await wait('[data-testid="section-import-tournaments"]');
-    await wait('[data-testid="link-export-csv"]');
-    await wait('[data-testid="link-export-tournament-log"]');
-    await wait('[data-testid="link-export-tournament-results"]');
-    const moved = await phone.$('[data-testid="section-record-tournament"]');
-    expect(moved === null, "the tournament form should stay off the admin Setup page");
-    await press('[data-testid="button-mobile-dashboard-menu"]');
-    await wait('[data-testid="menu-open-account"]');
-    await press('[data-testid="menu-open-account"]');
-    await wait('[data-testid="section-account"]');
-    const onMe = await phone.$('[data-testid="section-import-tournaments"]');
-    expect(onMe === null, "tournament CSV import should live in Club admin Setup, not on Me");
-  } catch (error) {
-    await phone.screenshot({ path: `${OUT}/live-jackpot-tournament-failed.png`, fullPage: true }).catch(() => undefined);
-    const where = await phone.evaluate(() => document.body.innerText.slice(0, 500)).catch(() => "");
-    throw new Error(`${error.message}\n${where}`);
-  } finally {
-    await context.close();
-  }
-});
-
-await check("an admin can preview and merge two names; a member cannot, and another club cannot", async () => {
-  const origin = { origin: BASE };
-  const secret = "smoke-test-pass-9";
-  const stamp = Date.now();
-  const owner = cookieJar();
-  const member = cookieJar();
-  const rival = cookieJar();
-  const ownerEmail = `merge-${stamp}@example.com`;
-  expect((await api("/api/identity/sign-up/email", { jar: owner, method: "POST", headers: origin, body: { name: "Nia Merge", email: ownerEmail, password: secret } })).ok, "owner sign-up failed");
-  expect((await api("/api/clubs", { jar: owner, method: "POST", body: { name: `Merge Club ${stamp}`, playerName: "Nia Merge" } })).status === 201, "club not created");
-  expect((await api("/api/clubs/current/players/merge", { method: "POST", body: { keep: "Ann", merge: "Ann Typo" } })).status === 401, "signed-out merge should be 401");
-
-  expect((await api("/api/identity/sign-up/email", { jar: member, method: "POST", headers: origin, body: { name: "Guest Merge", email: `merge-guest-${stamp}@example.com`, password: secret } })).ok, "member sign-up failed");
-  const invite = await api("/api/clubs/current/invites", { jar: owner, method: "POST", body: {} });
-  expect(invite.status === 201, `invite ${invite.status}`);
-  const code = (await invite.json()).invite.code;
-  expect((await api(`/api/invites/${code}/accept`, { jar: member, method: "POST", body: { name: "Guest Merge" } })).ok, "member could not join");
-  expect((await api("/api/clubs/current/players/merge", { jar: member, method: "POST", body: { keep: "Ann", merge: "Ann Typo" } })).status === 403, "a member should get 403");
-
-  const history = ["Date,Player,Buy-in,Cash-out", "2026-02-02,Ann,20,30", ",Ann Typo,10,0", ",Nia Merge,10,10"].join("\n");
-  const imported = await api("/api/clubs/current/import", { jar: owner, method: "POST", body: { text: history } });
-  expect(imported.status === 201, `import ${imported.status} ${await imported.text()}`);
-  const before = await (await api("/api/poker/dashboard", { jar: owner })).json();
-  const profit = (data, name) => data.leaderboard.find((player) => player.name === name)?.profitTotal ?? null;
-  expect(profit(before, "Ann") === 10 && profit(before, "Ann Typo") === -10, "imported profits were not what the merge check expects");
-
-  expect((await api("/api/identity/sign-up/email", { jar: rival, method: "POST", headers: origin, body: { name: "Rival Merge", email: `merge-rival-${stamp}@example.com`, password: secret } })).ok, "rival sign-up failed");
-  expect((await api("/api/clubs", { jar: rival, method: "POST", body: { name: `Rival Merge ${stamp}`, playerName: "Rival Merge" } })).status === 201, "rival club not created");
-  expect((await api("/api/clubs/current/players/merge/preview", { jar: rival, method: "POST", body: { keep: "Ann", merge: "Ann Typo" } })).status === 404, "a name from another club should be 404");
-
-  const preview = await api("/api/clubs/current/players/merge/preview", { jar: owner, method: "POST", body: { keep: "Ann", merge: "Ann Typo" } });
-  const shown = await preview.json();
-  expect(preview.status === 200, `preview ${preview.status} ${JSON.stringify(shown)}`);
-  expect(shown.irreversible === true && shown.nights === 1 && shown.nightsCombined === 1, `preview counts ${JSON.stringify(shown)}`);
-  const still = await (await api("/api/poker/dashboard", { jar: owner })).json();
-  expect(profit(still, "Ann Typo") === -10, "preview should not move any history");
-
-  const context = await browser.createBrowserContext();
-  const phone = await context.newPage();
-  await closeWrappedPopup(phone);
-  try {
-    await phone.setViewport(PHONE);
-    phone.on("pageerror", (error) => pageErrors.push(error.message));
-    phone.on("response", (response) => { if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`); });
-    const wait = (selector) => phone.waitForSelector(selector, { timeout: 15000 });
-    const press = async (selector) => {
-      await wait(selector);
-      await phone.evaluate((sel) => {
-        const node = document.querySelector(sel);
-        node.scrollIntoView({ block: "center" });
-        const bar = document.querySelector('[data-testid="nav-bottom-tabs"]');
-        const rect = node.getBoundingClientRect();
-        const limit = bar ? bar.getBoundingClientRect().top - 16 : window.innerHeight - 16;
-        if (rect.bottom > limit) window.scrollBy(0, rect.bottom - limit);
-      }, selector);
-      try {
-        await phone.tap(selector);
-      } catch {
-        await phone.$eval(selector, (node) => node.click());
-      }
-    };
-    await phone.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-    await wait('[data-testid="input-email"]');
-    await phone.type('[data-testid="input-email"]', ownerEmail);
-    await phone.type('[data-testid="input-password"]', secret);
-    await press('[data-testid="button-account-submit"]');
-    await wait('[data-testid="section-home-overview"]');
-    await press('[data-testid="tab-account"]');
-    await press('[data-testid="button-me-rules"]');
-    await press('[data-testid="button-open-club-admin"]');
-    await wait('[data-testid="section-admin-people"]');
-    const peopleOpen = await phone.$eval('[data-testid="section-admin-people"]', (node) => node.open);
-    if (!peopleOpen) await press('[data-testid="section-admin-people"] summary');
-    await wait('[data-testid="select-merge-keep"]');
-    await phone.select('[data-testid="select-merge-keep"]', "Ann");
-    await phone.select('[data-testid="select-merge-into"]', "Ann Typo");
-    await press('[data-testid="button-merge-preview"]');
-    await wait('[data-testid="text-merge-irreversible"]');
-    const warning = await phone.$eval('[data-testid="text-merge-irreversible"]', (node) => node.innerText);
-    expect(/cannot be undone/i.test(warning), `preview should say the merge is irreversible, saw "${warning}"`);
-    const previewText = await phone.$eval('[data-testid="list-merge-preview"]', (node) => node.innerText);
-    expect(/1 recorded night/.test(previewText) && /added together/.test(previewText), `preview list was "${previewText}"`);
-    await phone.screenshot({ path: `${OUT}/merge-preview.png`, fullPage: true });
-    await press('[data-testid="button-merge-confirm"]');
-    await wait('[data-testid="status-merge-done"]');
-    const done = await phone.$eval('[data-testid="status-merge-done"]', (node) => node.innerText);
-    expect(/Ann Typo is now part of Ann/.test(done), `done message was "${done}"`);
-    await phone.waitForFunction(() => ![...document.querySelectorAll('[data-testid="select-merge-into"] option')].some((node) => node.value === "Ann Typo"), { timeout: 15000 });
-    const options = await phone.$$eval('[data-testid="select-merge-into"] option', (nodes) => nodes.map((node) => node.value));
-    expect(!options.includes("Ann Typo"), "the merged name should leave the list");
-    const sideways = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(sideways <= 1, `the Club page scrolls sideways on a phone (${sideways}px)`);
-    await phone.screenshot({ path: `${OUT}/merge-done.png`, fullPage: true });
-  } catch (error) {
-    await phone.screenshot({ path: `${OUT}/merge-failed.png`, fullPage: true }).catch(() => undefined);
-    const where = await phone.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => "");
-    throw new Error(`${error.message}\n${where}`);
-  } finally {
-    await context.close();
-  }
-
-  const after = await (await api("/api/poker/dashboard", { jar: owner })).json();
-  const sum = (data) => data.leaderboard.reduce((total, player) => total + player.profitTotal, 0);
-  expect(after.totals.totalBuyIn === before.totals.totalBuyIn && after.totals.totalCashOut === before.totals.totalCashOut, "club buy-in or cash-out changed");
-  expect(sum(after) === sum(before), "leaderboard profit no longer adds up");
-  expect(profit(after, "Ann") === 0 && profit(after, "Ann Typo") === null && profit(after, "Nia Merge") === 0, `profits after merge ${JSON.stringify(after.leaderboard.map((player) => [player.name, player.profitTotal]))}`);
-  const rivalBoard = await (await api("/api/poker/dashboard", { jar: rival })).json();
-  expect(rivalBoard.leaderboard.length === 0, "the other club should still be empty");
-});
-
-await check("an admin edits and deletes games from the Games tab; a member cannot", async () => {
-  const origin = { origin: BASE };
-  const secret = "smoke-test-pass-9";
-  const stamp = Date.now();
-  const owner = cookieJar();
-  const member = cookieJar();
-  const rival = cookieJar();
-  const ownerEmail = `games-${stamp}@example.com`;
-  const memberEmail = `games-member-${stamp}@example.com`;
-  expect((await api("/api/identity/sign-up/email", { jar: owner, method: "POST", headers: origin, body: { name: "Ada Games", email: ownerEmail, password: secret } })).ok, "owner sign-up failed");
-  expect((await api("/api/clubs", { jar: owner, method: "POST", body: { name: `Games Club ${stamp}`, playerName: "Ada Games" } })).status === 201, "club not created");
-  expect((await api("/api/identity/sign-up/email", { jar: member, method: "POST", headers: origin, body: { name: "Bo Games", email: memberEmail, password: secret } })).ok, "member sign-up failed");
-  const invite = await api("/api/clubs/current/invites", { jar: owner, method: "POST", body: {} });
-  expect(invite.status === 201, `invite ${invite.status}`);
-  expect((await api(`/api/invites/${(await invite.json()).invite.code}/accept`, { jar: member, method: "POST", body: { name: "Bo Games" } })).ok, "member could not join");
-  expect((await api("/api/identity/sign-up/email", { jar: rival, method: "POST", headers: origin, body: { name: "Rival Games", email: `games-rival-${stamp}@example.com`, password: secret } })).ok, "rival sign-up failed");
-  expect((await api("/api/clubs", { jar: rival, method: "POST", body: { name: `Rival Games ${stamp}`, playerName: "Rival Games" } })).status === 201, "rival club not created");
-
-  const history = ["Date,Player,Buy-in,Cash-out", "2026-04-04,Ada Games,20,30", ",Bo Games,10,0"].join("\n");
-  const imported = await api("/api/clubs/current/import", { jar: owner, method: "POST", body: { text: history } });
-  expect(imported.status === 201, `import ${imported.status} ${await imported.text()}`);
-  const tournament = await api("/api/clubs/current/tournaments", { jar: owner, method: "POST", body: {
-    date: "2026-04-14", title: "Friday Freezeout", buyIn: 10,
-    players: [{ name: "Ada Games", finishPlace: 1, entries: 1, knockouts: 0 }, { name: "Bo Games", finishPlace: 2, entries: 1, knockouts: 0 }],
-  } });
-  const tournamentText = await tournament.text();
-  expect(tournament.status === 201, `tournament ${tournament.status} ${tournamentText}`);
-  const tournamentId = JSON.parse(tournamentText).id;
-  const listed = await (await api("/api/clubs/current/sessions", { jar: owner })).json();
-  const night = listed.sessions.find((row) => row.date === "2026-04-04");
-  expect(night, "imported night missing");
-  const editedBody = { date: "2026-04-04", players: [{ name: "Ada Games", buyIn: "25", cashOut: "30" }, { name: "Bo Games", buyIn: "10", cashOut: "0" }] };
-  expect((await api(`/api/clubs/current/sessions/${night.id}`, { method: "PATCH", body: editedBody })).status === 401, "signed-out edit should be 401");
-  expect((await api(`/api/clubs/current/sessions/${night.id}`, { jar: member, method: "PATCH", body: editedBody })).status === 403, "a member edited a night");
-  expect((await api(`/api/clubs/current/sessions/${night.id}`, { jar: member, method: "DELETE" })).status === 403, "a member deleted a night");
-  expect((await api(`/api/clubs/current/sessions/${night.id}`, { jar: rival, method: "PATCH", body: editedBody })).status === 404, "another club edited the night");
-  expect((await api(`/api/clubs/current/sessions/${night.id}`, { jar: rival, method: "DELETE" })).status === 404, "another club deleted the night");
-  expect((await api(`/api/clubs/current/tournaments/${tournamentId}`, { jar: member, method: "DELETE" })).status === 403, "a member deleted a tournament");
-  expect((await api(`/api/clubs/current/tournaments/${tournamentId}`, { jar: rival, method: "DELETE" })).status === 404, "another club deleted the tournament");
-
-  const context = await browser.createBrowserContext();
-  const phone = await context.newPage();
-  await closeWrappedPopup(phone);
-  const memberContext = await browser.createBrowserContext();
-  const memberPhone = await memberContext.newPage();
-  await closeWrappedPopup(memberPhone);
-  try {
-    const wire = (page) => {
-      page.on("pageerror", (error) => pageErrors.push(error.message));
-      page.on("response", (response) => { if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`); });
-    };
-    wire(phone);
-    wire(memberPhone);
-    await phone.setViewport(PHONE);
-    await memberPhone.setViewport(PHONE);
-    const pressOn = (page) => async (selector) => {
-      await page.waitForSelector(selector, { timeout: 15000 });
-      await page.evaluate((sel) => {
-        const node = document.querySelector(sel);
-        node.scrollIntoView({ block: "center" });
-        const bar = document.querySelector('[data-testid="nav-bottom-tabs"]');
-        const rect = node.getBoundingClientRect();
-        const limit = bar ? bar.getBoundingClientRect().top - 16 : window.innerHeight - 16;
-        if (rect.bottom > limit) window.scrollBy(0, rect.bottom - limit);
-      }, selector);
-      try {
-        await page.tap(selector);
-      } catch {
-        await page.$eval(selector, (node) => node.click());
-      }
-    };
-    const signIn = async (page, email) => {
-      const press = pressOn(page);
-      await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-      await page.waitForSelector('[data-testid="input-email"]', { timeout: 15000 });
-      await page.type('[data-testid="input-email"]', email);
-      await page.type('[data-testid="input-password"]', secret);
-      await press('[data-testid="button-account-submit"]');
-      await page.waitForSelector('[data-testid="section-home-overview"]', { timeout: 15000 });
-      // Home keeps loading cards (settle-up, activity) for a moment and can swallow the first tap, so retry it.
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        await press('[data-testid="tab-sessions"]');
-        try {
-          await page.waitForSelector('[data-testid="card-session-1"]', { timeout: 5000 });
-          return;
-        } catch {
-          /* tap again */
-        }
-      }
-      await page.waitForSelector('[data-testid="card-session-1"]', { timeout: 15000 });
-    };
-
-    await signIn(memberPhone, memberEmail);
-    await sleep(600);
-    const memberButtons = await memberPhone.$$('[data-testid="button-edit-night-1"], [data-testid="button-delete-night-1"], [data-testid^="button-delete-tournament-"]');
-    expect(memberButtons.length === 0, "a member saw edit or delete on Games");
-    await memberPhone.screenshot({ path: `${OUT}/games-member.png`, fullPage: true });
-
-    const press = pressOn(phone);
-    await signIn(phone, ownerEmail);
-    await phone.waitForSelector('[data-testid="button-edit-night-1"]', { timeout: 15000 });
-    await press('[data-testid="button-edit-night-1"]');
-    await phone.waitForSelector('[data-testid="form-edit-night-1"]', { timeout: 15000 });
-    const buyInSelector = await phone.evaluate(() => {
-      const names = [...document.querySelectorAll('[data-testid^="input-edit-night-name-1-"]')];
-      const match = names.find((node) => node.value === "Ada Games");
-      return match ? match.getAttribute("data-testid").replace("input-edit-night-name-", "input-edit-night-buyin-") : "";
-    });
-    expect(buyInSelector.startsWith("input-edit-night-buyin-1-"), `Ada's buy-in field was "${buyInSelector}"`);
-    await phone.$eval(`[data-testid="${buyInSelector}"]`, (node, next) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(node, next);
-      node.dispatchEvent(new Event("input", { bubbles: true }));
-    }, "25");
-    await press('[data-testid="button-save-night-1"]');
-    // The open form shows its own totals ($35.00 cash in), so wait for it to close after saving.
-    await phone.waitForFunction(() => !document.querySelector('[data-testid="form-edit-night-1"]') && /35\.00/.test(document.querySelector('[data-testid="card-session-1"]')?.innerText ?? ""), { timeout: 15000 });
-    const saved = await (await api("/api/poker/dashboard", { jar: owner })).json();
-    const savedNight = saved.sessions.find((row) => row.date === "2026-04-04");
-    expect(savedNight && savedNight.totalBuyIn === 35, `edited pot ${savedNight?.totalBuyIn}`);
-    await phone.screenshot({ path: `${OUT}/games-edited.png`, fullPage: true });
-
-    await press('[data-testid="button-delete-night-1"]');
-    await phone.waitForSelector('[data-testid="text-delete-night-irreversible-1"]', { timeout: 15000 });
-    const nightWarning = await phone.$eval('[data-testid="text-delete-night-irreversible-1"]', (node) => node.innerText);
-    expect(/cannot be undone/i.test(nightWarning), `night delete should say it cannot be undone, saw "${nightWarning}"`);
-    await phone.screenshot({ path: `${OUT}/games-delete-night.png`, fullPage: true });
-    await press('[data-testid="button-confirm-delete-night-1"]');
-    await phone.waitForFunction(() => !document.querySelector('[data-testid="card-session-1"]'), { timeout: 15000 });
-
-    await press(`[data-testid="button-delete-tournament-${tournamentId}"]`);
-    await phone.waitForSelector(`[data-testid="text-delete-tournament-irreversible-${tournamentId}"]`, { timeout: 15000 });
-    const tournamentWarning = await phone.$eval(`[data-testid="text-delete-tournament-irreversible-${tournamentId}"]`, (node) => node.innerText);
-    expect(/cannot be undone/i.test(tournamentWarning), `tournament delete should say it cannot be undone, saw "${tournamentWarning}"`);
-    await phone.screenshot({ path: `${OUT}/games-delete-tournament.png`, fullPage: true });
-    await press(`[data-testid="button-confirm-delete-tournament-${tournamentId}"]`);
-    await phone.waitForFunction((id) => !document.querySelector(`[data-testid="card-tournament-club-${id}"]`), { timeout: 15000 }, tournamentId);
-
-    await press('[data-testid="tab-account"]');
-    await press('[data-testid="button-me-rules"]');
-    await press('[data-testid="button-open-club-admin"]');
-    await phone.waitForSelector('[data-testid="section-admin-setup"]', { timeout: 15000 });
-    const nightList = await phone.$('[data-testid="section-night-list"]');
-    expect(nightList === null, "the night list should be gone from Club admin Setup");
-    await phone.waitForSelector('[data-testid="section-import"]', { timeout: 15000 });
-
-    expect((await api("/api/poker/live-session/start", { jar: owner, method: "POST" })).ok, "could not start a night to reopen");
-    expect((await api("/api/poker/live-activity", { jar: owner, method: "POST", body: { action: "buy_in", amount: 10 } })).ok, "buy-in failed");
-    expect((await api("/api/poker/live-activity", { jar: owner, method: "POST", body: { action: "cash_out", amount: 10 } })).ok, "cash-out failed");
-    expect((await api("/api/poker/live-session/end", { jar: owner, method: "POST" })).ok, "could not close the night to reopen");
-    await phone.reload({ waitUntil: "networkidle2" });
-    await press('[data-testid="tab-sessions"]');
-    await press('[data-testid="button-reopen-night-1"]');
-    // Reopening the club's only night leaves it with no finished games, so Home-style onboarding replaces the
-    // Games view and its notice. Accept either; what matters is that the Live tab has the night open again.
-    await phone.waitForSelector('[data-testid="status-games-notice"], [data-testid="text-new-club-title"], [data-testid="tab-live"]', { timeout: 15000 });
-    const notice = await phone.$eval('[data-testid="status-games-notice"]', (node) => node.innerText).catch(() => null);
-    if (notice !== null) expect(/Night reopened/.test(notice), `reopen notice was "${notice}"`);
-    await press('[data-testid="tab-live"]');
-    await openTable(phone);
-    await phone.waitForSelector('[data-testid="button-end-live-session"]', { timeout: 15000 });
-    const sideways = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(sideways <= 1, `Games scrolls sideways on a phone (${sideways}px)`);
-    await phone.screenshot({ path: `${OUT}/games-reopened.png`, fullPage: true });
-  } catch (error) {
-    await phone.screenshot({ path: `${OUT}/games-edit-failed.png`, fullPage: true }).catch(() => undefined);
-    const where = await phone.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => "");
-    throw new Error(`${error.message}\n${where}`);
-  } finally {
-    await context.close();
-    await memberContext.close();
   }
 });
 

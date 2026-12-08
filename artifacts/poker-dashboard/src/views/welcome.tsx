@@ -359,9 +359,6 @@ function Landing({ children }: { children: ReactNode }) {
             <a href="/demo/" data-testid="link-try-demo" className="inline-flex h-11 items-center rounded-xl border border-primary/40 bg-primary/10 px-4 text-sm font-semibold text-primary hover:bg-primary/15">
               Try the demo
             </a>
-            <a href="/demo/?tour=built" data-testid="link-how-built" className="text-sm font-semibold text-muted-foreground hover:text-primary hover:underline">
-              How it&apos;s built
-            </a>
           </div>
         </div>
 

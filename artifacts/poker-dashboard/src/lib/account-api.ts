@@ -302,7 +302,7 @@ export const accountApi = {
   shareableInvites: () => request<{ invites: InviteRow[] }>("/api/clubs/current/invite", { cache: "no-store" }),
   /** Admin only: every invite, including admin-role links. */
   invites: () => request<{ invites: InviteRow[] }>("/api/clubs/current/invites", { cache: "no-store" }),
-  createInvite: (input: { maxUses?: number; expiresInDays?: number } = {}) =>
+  createInvite: (input: { maxUses?: number; expiresInDays?: number; role?: "member" | "admin" } = {}) =>
     request<{ invite: { id: number; code: string } }>("/api/clubs/current/invites", send("POST", input)),
   revokeInvite: (id: number) => request<void>(`/api/clubs/current/invites/${id}`, { method: "DELETE" }),
   addPlayer: (name: string) => request<unknown>("/api/clubs/current/players", send("POST", { name })),
