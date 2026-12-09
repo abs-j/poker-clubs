@@ -17,7 +17,7 @@ function Shell({ children, eyebrow, title, intro }: { children: ReactNode; eyebr
       <div className="flex flex-1 items-center justify-center px-5 py-8">
         <div className="w-full max-w-md">
           <div className="mb-6 flex items-center gap-3">
-            <div className="brand-mark flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[0_3px_0_hsl(262_80%_40%)]">
+            <div className="brand-mark flex h-11 w-11 items-center justify-center rounded-full">
               <Spade className="h-5 w-5" />
             </div>
             <p className="text-lg font-semibold tracking-tight">{APP_NAME}</p>
@@ -345,7 +345,7 @@ function Landing({ children }: { children: ReactNode }) {
       <div className="mx-auto grid max-w-5xl gap-x-12 gap-y-8 px-5 py-8 lg:grid-cols-[1.1fr_0.9fr] lg:items-start lg:py-14">
         <div className="lg:col-start-1 lg:row-start-1">
           <div className="flex items-center gap-3">
-            <div className="brand-mark flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[0_3px_0_hsl(262_80%_40%)]">
+            <div className="brand-mark flex h-11 w-11 items-center justify-center rounded-full">
               <Spade className="h-5 w-5" />
             </div>
             <p className="text-lg font-semibold tracking-tight">{APP_NAME}</p>
@@ -358,9 +358,6 @@ function Landing({ children }: { children: ReactNode }) {
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
             <a href="/demo/" data-testid="link-try-demo" className="inline-flex h-11 items-center rounded-xl border border-primary/40 bg-primary/10 px-4 text-sm font-semibold text-primary hover:bg-primary/15">
               Try the demo
-            </a>
-            <a href="/demo/?tour=built" data-testid="link-how-built" className="text-sm font-semibold text-muted-foreground hover:text-primary hover:underline">
-              How it&apos;s built
             </a>
           </div>
         </div>
