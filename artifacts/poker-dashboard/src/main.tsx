@@ -3,16 +3,23 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { IS_DEMO } from '@/lib/demo-flag';
+import { demoCleanPath, demoRedirectTarget } from '@/lib/demo-route';
 
 import './index.css';
 
+// The host serves /demo/ with this app's index.html (see lib/demo-route.ts): hand over to the demo's own file.
+const demoTarget = IS_DEMO ? null : demoRedirectTarget(location.pathname, location.search, location.hash);
+if (demoTarget) location.replace(demoTarget);
+
 // The demo answers /api requests in the browser, so it must be in place before anything fetches.
 if (IS_DEMO) {
+  const clean = demoCleanPath(location.pathname, location.search, location.hash);
+  if (clean) history.replaceState(history.state, '', clean);
   const { installDemoApi } = await import('@/demo/mock-api');
   installDemoApi();
 }
 
-createRoot(document.getElementById('root')!, {
+if (!demoTarget) createRoot(document.getElementById('root')!, {
   // Keeps caught errors off reportError(), which would raise the dev overlay.
   onCaughtError: (error, errorInfo) => {
     console.error(error, errorInfo.componentStack);

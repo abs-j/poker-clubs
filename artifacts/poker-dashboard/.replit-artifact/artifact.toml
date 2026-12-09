@@ -19,6 +19,16 @@ build = [ "pnpm", "--filter", "@workspace/poker-dashboard", "run", "build" ]
 serve = "static"
 publicDir = "artifacts/poker-dashboard/dist/public"
 
+# The demo is its own static app (docs/DEMO.md). The host has no directory index, so without these /demo/ would
+# fall through to the real app's index.html. The real app also redirects /demo to /demo/index.html as a fallback.
+[[services.production.rewrites]]
+from = "/demo"
+to = "/demo/index.html"
+
+[[services.production.rewrites]]
+from = "/demo/*"
+to = "/demo/index.html"
+
 [[services.production.rewrites]]
 from = "/*"
 to = "/index.html"
