@@ -506,8 +506,7 @@ export function LiveScreen() {
                 line: "Every entry is removed and nothing from tonight is saved.",
                 action: "Discard game",
                 run: async () => {
-                  for (const entry of snapshot.entries) await deletePokerLiveActivity(entry.eventId, { comment: "The host discarded the game." });
-                  const result = await endPokerLiveSession();
+                  const result = await accountApi.discardLiveSession();
                   live.set(result.snapshot);
                   await club.refresh();
                   toast("Game discarded");

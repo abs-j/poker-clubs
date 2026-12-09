@@ -11,6 +11,7 @@ export type AdminAuditAction =
   | "settle_history"
   | "ledger_balanced"
   | "night_reopened"
+  | "night_discarded"
   | "night_handed_over"
   | "tournament_deleted"
   | "tournament_edited"

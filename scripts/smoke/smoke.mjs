@@ -369,6 +369,33 @@ console.log("\nAccounts and clubs");
     expect(await nights() === before + 1, "closing again recorded a second copy of the night");
   });
 
+  await check("discarding an open game deletes it and its entries; a reopened game cannot be discarded", async () => {
+    const nights = async () => (await (await api("/api/poker/dashboard", { jar: owner })).json()).sessions.length;
+    const before = await nights();
+    // The night closed above is the latest; reopening it and discarding must not lose it.
+    expect((await api("/api/poker/live-session/reopen", { jar: owner, method: "POST" })).ok, "could not reopen");
+    const refusedReopened = await api("/api/poker/live-session/discard", { jar: owner, method: "POST" });
+    expect(refusedReopened.status === 409, `discarding a reopened game: ${refusedReopened.status}`);
+    expect((await api("/api/poker/live-session/end", { jar: owner, method: "POST" })).ok, "could not close it again");
+    expect(await nights() === before, "the reopened game was lost");
+
+    expect((await api("/api/poker/live-session/discard", { jar: owner, method: "POST" })).status === 400, "discarding with no open game");
+    expect((await api("/api/poker/live-session/start", { jar: owner, method: "POST" })).ok, "could not start");
+    const add = await api("/api/poker/live-activity", { jar: owner, method: "POST", body: { action: "buy_in", amount: 20 } });
+    expect(add.ok, `buy-in ${add.status}`);
+    const eventId = (await add.json()).entries?.[0]?.eventId;
+    expect(eventId, "the buy-in is not on the ledger");
+    expect((await api("/api/poker/live-session/discard", { jar: guest, method: "POST" })).status === 403, "a member who is not the host discarded the game");
+    const discarded = await api("/api/poker/live-session/discard", { jar: owner, method: "POST" });
+    expect(discarded.ok, `discard ${discarded.status}`);
+    expect((await discarded.json()).outcome === "discarded", "outcome was not discarded");
+    const after = await (await api("/api/poker/live-activity", { jar: owner })).json();
+    expect(after.sessionStatus !== "open", `the game is still ${after.sessionStatus}`);
+    expect(await nights() === before, "the discarded game was recorded");
+    const history = await (await api("/api/poker/live-activity/history", { jar: owner })).json();
+    expect(!JSON.stringify(history).includes(eventId ?? "no-event-id"), "the discarded game's entries are still in the history");
+  });
+
   await check("a bank holds the cash, and settling up is ticked off by the host, the bank or an admin", async () => {
     const add = (jar, action, amount, who) => api("/api/poker/live-activity", { jar, method: "POST", body: { action, amount, ...(who ? { attributedPlayer: who } : {}) } });
     const settlement = (jar, id) => api(`/api/clubs/current/nights/${id}/settlement`, { jar });
@@ -1020,6 +1047,9 @@ await check("discarding a live game records nothing", async () => {
   await visible('[data-testid="record-cash"]');
   const dash = await (await api("/api/poker/dashboard", { jar: browseJar })).json();
   expect(dash.sessions.filter((s) => s.eventType !== "tournament").length === 4, `expected 4 cash games, got ${dash.sessions.length}`);
+  const live = await (await api("/api/poker/live-activity", { jar: browseJar })).json();
+  // The view falls back to the club's previous game, which is closed.
+  expect(live.sessionStatus !== "open", "the discarded game is still open");
 });
 
 await check("a live tournament with top-ups and knockouts saves its prizes", async () => {

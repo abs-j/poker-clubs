@@ -1,7 +1,7 @@
 # Phone-first redesign (Dec 2026)
 
 The site was rebuilt around two jobs: **record games** and **see how games and players went**.
-The API is unchanged except that `createInvite` accepts a `role` (admin links need the owner, as before).
+API changes: `createInvite` accepts a `role` (admin links need the owner, as before), and a new discard endpoint (below).
 
 ## Structure
 
@@ -29,7 +29,8 @@ gesture works. Old links `?view=live` and `?view=sessions` open Record and Games
 
 - Changing or removing a live entry asks why (1 to 500 characters); the reason is kept in the log.
 - Finish is always available. Players who never cashed out are named; a gap needs a choice (jackpot, one player, keep it).
-- Discard removes every entry with a reason and ends the night, so nothing is recorded.
+- Discard (host or admin) calls `POST /api/poker/live-session/discard`, which deletes the open game and its entries in one
+  transaction. A game that was saved and then reopened is refused (409): finish it again, or delete it from Games.
 - Tournament top-ups: set the amount at setup, then "+$X" on a player still in. Prize maths mirror the server.
 
 ## Removed from the UI
