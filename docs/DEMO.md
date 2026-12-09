@@ -23,4 +23,8 @@ Where things live (`artifacts/poker-dashboard/src`):
 Things that bit:
 - `public/sw.js` ignores `/demo`. Without that, visiting the demo would cache its HTML as the real app's offline shell.
 - The demo does not register a service worker.
-- Deep links under `/demo/` other than `/demo/` fall through to the real site's index on a static host. The demo uses query strings only.
+- Replit's static host has no directory index: `/demo/` is not served as `/demo/index.html`, it falls through to the
+  `/* -> /index.html` rewrite and the real app showed its 404 (live until Dec 2026). Two guards now:
+  `.replit-artifact/artifact.toml` rewrites `/demo` and `/demo/*` to `/demo/index.html` before `/*`, and the real
+  app's `main.tsx` sends any `/demo` address to `/demo/index.html` (`lib/demo-route.ts`), where the demo swaps the
+  address back to `/demo/`. Deep links under `/demo/` land on the demo home; the demo uses query strings only.
