@@ -5,9 +5,14 @@
  */
 export const DEMO_ENTRY = "/demo/index.html";
 
+/** The demo route can also run through the main Vite dev server. */
+export function isDemoPath(pathname: string): boolean {
+  return pathname === "/demo" || pathname.startsWith("/demo/");
+}
+
 /** In the real app: where to send a visitor who landed under /demo, or null to stay. */
 export function demoRedirectTarget(pathname: string, search = "", hash = ""): string | null {
-  if (pathname !== "/demo" && !pathname.startsWith("/demo/")) return null;
+  if (!isDemoPath(pathname)) return null;
   // Already the demo's own file: if the real app loaded here, the demo is missing. Don't loop.
   if (pathname === DEMO_ENTRY) return null;
   return `${DEMO_ENTRY}${search}${hash}`;
