@@ -32,3 +32,5 @@ APP_URL = "https://pokerclubs.abhayjhade.com"
 
 [userenv.shared]
 PLATFORM_ADMIN_EMAILS = "abhayjhade@gmail.com"
+ANDROID_CERT_SHA256 = "AC:ED:2C:64:C1:3B:00:1B:46:C4:90:E2:5A:10:8D:F8:65:51:46:35:E3:2B:D1:F5:BC:36:6A:D0:F5:AB:23:CE"
+ANDROID_PACKAGE_NAME = "com.abhayjhade.pokerclubs"

@@ -1066,6 +1066,45 @@ export async function setLiveSessionHost(actor: LedgerActor, clubId: number, nam
  * Puts the latest closed night back to open and removes the result it produced,
  * so closing it again records that night once.
  */
+/** A game that was saved once and reopened can't be discarded: that would silently delete a recorded game. */
+export class DiscardRefusedError extends Error {}
+
+/**
+ * Host or admin: throws the open game away. Its entries and their audit comments are deleted with it,
+ * so nothing from it reaches the results or the history.
+ */
+export async function discardLiveSession(actor: LedgerActor, clubId: number): Promise<LiveSessionEndResult> {
+  const result = await db.transaction(async (tx) => {
+    const [session] = await tx
+      .select()
+      .from(liveSessions)
+      .where(and(eq(liveSessions.clubId, clubId), inArray(liveSessions.status, [...ACTIVE_STATUSES])))
+      .orderBy(desc(liveSessions.startedAt))
+      .limit(1)
+      .for("update");
+    if (!session) throw new LiveSessionInputError("There is no open game to discard.");
+    if (!canManageNight(actor, hostOf(session))) {
+      throw new LedgerPermissionError("Only the host or an admin can discard this game.");
+    }
+    // Totals are only written when a game closes, so a reopened game still carries them.
+    if (session.totalBuyInCents !== null) {
+      throw new DiscardRefusedError("This game was already saved once. Finish it again, or delete it from Games.");
+    }
+    // Comments on the entries go with them (on delete cascade).
+    await tx.delete(liveActivityEvents).where(and(eq(liveActivityEvents.clubId, clubId), eq(liveActivityEvents.sessionKey, session.sessionKey)));
+    await tx.delete(liveSessions).where(eq(liveSessions.sessionKey, session.sessionKey));
+    const [previous] = await tx
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.clubId, clubId))
+      .orderBy(desc(liveSessions.startedAt))
+      .limit(1);
+    return { previous: previous ?? null, sessionKey: session.sessionKey };
+  });
+  logger.info({ sessionKey: result.sessionKey, memberName: actor.name }, "Live session discarded by the host");
+  return { outcome: "discarded", snapshot: await snapshotForSession(result.previous) };
+}
+
 export async function reopenLiveSession(actor: LedgerActor, clubId: number): Promise<LiveActivitySnapshot> {
   const session = await db.transaction(async (tx) => {
     const active = await tx
