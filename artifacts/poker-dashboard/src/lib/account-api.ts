@@ -260,6 +260,8 @@ export const accountApi = {
   setSettled: (nightId: number, change: { name: string; settled: boolean } | { all: true; settled: boolean }) =>
     request<NightSettlement>(`/api/clubs/current/nights/${nightId}/settlement`, send("PUT", change)),
   reopenLiveSession: () => request<unknown>("/api/poker/live-session/reopen", send("POST")),
+  /** Host or admin: throws the open game away with all its entries. Nothing is recorded. */
+  discardLiveSession: () => request<{ outcome: string; snapshot: LiveActivitySnapshot }>("/api/poker/live-session/discard", send("POST")),
   /** What the club still holds in its bad beat jackpot, in dollars, and the payouts already made. */
   jackpot: () => request<JackpotSummary>("/api/clubs/current/jackpot", { cache: "no-store" }),
   /** Host or admin: pay some of the jackpot to a player. Amount is dollars, as typed. */
@@ -302,7 +304,7 @@ export const accountApi = {
   shareableInvites: () => request<{ invites: InviteRow[] }>("/api/clubs/current/invite", { cache: "no-store" }),
   /** Admin only: every invite, including admin-role links. */
   invites: () => request<{ invites: InviteRow[] }>("/api/clubs/current/invites", { cache: "no-store" }),
-  createInvite: (input: { maxUses?: number; expiresInDays?: number } = {}) =>
+  createInvite: (input: { maxUses?: number; expiresInDays?: number; role?: "member" | "admin" } = {}) =>
     request<{ invite: { id: number; code: string } }>("/api/clubs/current/invites", send("POST", input)),
   revokeInvite: (id: number) => request<void>(`/api/clubs/current/invites/${id}`, { method: "DELETE" }),
   addPlayer: (name: string) => request<unknown>("/api/clubs/current/players", send("POST", { name })),

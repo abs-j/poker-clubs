@@ -24,6 +24,8 @@ import {
   deleteLiveActivityEvent,
   getLiveActivityHistory,
   getLiveActivitySnapshot,
+  discardLiveSession,
+  DiscardRefusedError,
   endLiveSession,
   LiveSessionInputError,
   liveSessionRole,
@@ -309,6 +311,25 @@ router.put("/poker/live-session/bank", requireMemberSession, async (req, res): P
     req.log.error({ err: error }, "Unable to set the bank");
     const message = error instanceof Error ? error.message : "Unable to set the bank.";
     const status = refused(error) ?? (message.includes("not on this club") || message.includes("Start a night") ? 400 : 502);
+    res.status(status).json({ error: message });
+  }
+});
+
+router.post("/poker/live-session/discard", requireMemberSession, async (req, res): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  const actor = ledgerActor(res);
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  try {
+    const result = await discardLiveSession(actor, memberClubId(res));
+    await recordAdminAction("night_discarded", "Discarded the open live game.", req);
+    res.json(EndPokerLiveSessionResponse.parse(result));
+  } catch (error) {
+    req.log.error({ err: error }, "Unable to discard the live session");
+    const message = error instanceof Error ? error.message : "Unable to discard this game.";
+    const status = refused(error) ?? (error instanceof DiscardRefusedError ? 409 : error instanceof LiveSessionInputError ? 400 : 502);
     res.status(status).json({ error: message });
   }
 });
