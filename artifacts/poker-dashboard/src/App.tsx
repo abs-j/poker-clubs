@@ -21,6 +21,8 @@ import { LiveScreen, LogScreen, RecordScreen, SetupScreen } from "./app/screens/
 import { TourneyResultScreen, TourneyScreen } from "./app/screens/tourney";
 import { NotesScreen } from "./app/screens/notes";
 import { AccountScreen, ClubsScreen, RulesScreen, YouScreen } from "./app/screens/you";
+import { TourneyStandingsScreen, TrendsScreen } from "./app/screens/trends";
+import { useNewBadgeToast } from "./app/insights";
 import { DataScreen, InviteScreen, JackpotScreen, MembersScreen, SettingsScreen } from "./app/screens/admin";
 
 const PlatformUsagePage = lazy(() => import("./views/platform-usage").then((m) => ({ default: m.PlatformUsagePage })));
@@ -38,6 +40,8 @@ function usageSection(screen: Screen): UsageSection {
     case "game":
       return "sessions";
     case "profile":
+    case "trends":
+    case "tourneyStandings":
       return "players";
     case "record":
     case "setup":
@@ -98,6 +102,10 @@ function ScreenFor({ screen }: { screen: Screen }) {
       return <DataScreen />;
     case "jackpot":
       return <JackpotScreen />;
+    case "trends":
+      return <TrendsScreen />;
+    case "tourneyStandings":
+      return <TourneyStandingsScreen />;
   }
 }
 
@@ -105,6 +113,7 @@ function Shell() {
   const nav = useNav();
   const club = useClub();
   useMemberUsageTracking(usageSection(nav.route));
+  useNewBadgeToast();
   return (
     <Column>
       <main key={`${nav.depth}-${nav.route.name}`} className="tab-safe">

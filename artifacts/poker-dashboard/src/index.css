@@ -136,6 +136,7 @@
   }
   .field:focus { outline: none; border-color: hsl(var(--primary)); }
   .field::placeholder { color: #5C6270; }
+  .field::-webkit-calendar-picker-indicator { display: none !important; }
   .flabel { display: block; margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: #A9ADB8; }
   .row-item { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; width: 100%; text-align: left; }
   .row-item + .row-item { border-top: 1px solid rgba(255, 255, 255, 0.05); }
