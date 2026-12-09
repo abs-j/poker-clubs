@@ -897,7 +897,9 @@ await check("signing in lands on Standings with the tab bar on screen", async ()
 });
 
 await check("Standings has a podium, a ranked list, months and club points", async () => {
-  // Club points are monthly, so the toggle is on a month.
+  // All time is the default; club points are monthly, so the toggle shows once a month is picked.
+  expect((await count('[data-testid="seg-points"]')) === 0, "the points toggle shows on all time");
+  await tap('[data-testid^="period-"]:not([data-testid="period-ALL"])');
   await tap('[data-testid="seg-points"]');
   await visible('[data-testid="list-standings"]');
   await tap('[data-testid="seg-money"]');

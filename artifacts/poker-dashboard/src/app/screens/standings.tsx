@@ -43,7 +43,7 @@ function sortLabel(row: Standing, sort: Sort): string {
 export function StandingsScreen() {
   const club = useClub();
   const nav = useNav();
-  const [period, setPeriod] = useState<string>(() => club.months[0] ?? "ALL");
+  const [period, setPeriod] = useState<string>("ALL");
   const [mode, setMode] = useState<Mode>("money");
   const [sort, setSort] = useState<Sort>("net");
   const [pointsRow, setPointsRow] = useState<PointsRow | null>(null);
@@ -69,7 +69,7 @@ export function StandingsScreen() {
   const maxBar = Math.max(1e-9, ...listRows.map((row) => Math.abs(row.bar)));
 
   const myIndex = rows.findIndex((row) => samePerson(row.name, club.me));
-  const options = [...club.months.slice(0, 12).map((m) => ({ id: m, label: monthChip(m, thisYear) })), { id: "ALL", label: "All time" }];
+  const options = [{ id: "ALL", label: "All time" }, ...club.months.slice(0, 12).map((m) => ({ id: m, label: monthChip(m, thisYear) }))];
 
   return (
     <div className="tab-safe screen-enter">
