@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { demoCleanPath, demoRedirectTarget } from "./demo-route.ts";
+import { demoCleanPath, demoRedirectTarget, isDemoPath } from "./demo-route.ts";
+
+test("the demo mode is enabled only for /demo routes", () => {
+  assert.equal(isDemoPath("/demo"), true);
+  assert.equal(isDemoPath("/demo/"), true);
+  assert.equal(isDemoPath("/demo/index.html"), true);
+  assert.equal(isDemoPath("/demonstration"), false);
+  assert.equal(isDemoPath("/dashboard"), false);
+});
 
 test("the real app sends any /demo address to the demo's own file, keeping the query", () => {
   assert.equal(demoRedirectTarget("/demo/"), "/demo/index.html");

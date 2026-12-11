@@ -9,7 +9,8 @@ import { clubToday } from "@/lib/club-format";
 import { useClub } from "../data";
 import { dayLabel, errorText, firstName, money, netTone, ordinal, placeColor, plural, round2, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, ErrorLine, FooterBar, MoneyInput, SectionTitle, Seg, Sheet, Spinner, SubHeader, useBusy, useConfirm, useToast } from "../ui";
+import { Avatar, Card, ErrorLine, FooterBar, MoneyInput, NameSearch, PickGrid, SEARCH_FROM, SectionTitle, Seg, Sheet, Spinner, SubHeader, useBusy, useConfirm, useToast } from "../ui";
+import { matchName } from "@/lib/regulars";
 import { AddNameSheet } from "./record";
 
 // ------------------------------------------------------------------ local state
@@ -100,6 +101,7 @@ export function TourneyScreen() {
   const slug = club.settings.slug;
   const [t, setT] = useState<LocalTourney | null>(() => loadTourney(slug));
   const [busting, setBusting] = useState<string | null>(null);
+  const [find, setFind] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const update = (change: (draft: LocalTourney) => void) =>
@@ -170,9 +172,12 @@ export function TourneyScreen() {
           </div>
         </Card>
 
+        {still.length > SEARCH_FROM && (
+          <div className="mt-3"><NameSearch value={find} onChange={setFind} placeholder={`Find a player (${still.length} still in)`} testId="input-find-tourney" /></div>
+        )}
         {still.length > 1 && (
           <div className="mt-3 grid gap-2" data-testid="list-still-in">
-            {still.map((p) => (
+            {still.filter((p) => matchName(p.name, find)).map((p) => (
               <div key={p.name} className="card flex items-center gap-3 rounded-[18px] py-2.5 pl-3 pr-2.5">
                 <Avatar name={p.name} size={38} />
                 <span className="min-w-0 flex-1">
@@ -230,14 +235,7 @@ export function TourneyScreen() {
       </FooterBar>
 
       <Sheet open={!!busting} onClose={() => setBusting(null)} title={busting ? `${firstName(busting)} is out` : ""} avatar={busting ?? undefined} line={t.bounty ? `Who knocked them out? They collect the ${money(t.bounty)} bounty.` : "Who knocked them out? (optional)"} testId="sheet-bust">
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {still.filter((p) => p.name !== busting).map((p) => (
-            <button key={p.name} type="button" data-testid={`ko-${p.name}`} onClick={() => bust(p.name)} className="flex flex-col items-center gap-1.5 rounded-2xl bg-[#1B1E27] px-0.5 py-2.5">
-              <Avatar name={p.name} size={40} />
-              <span className="max-w-full truncate px-1 text-xs font-semibold">{firstName(p.name)}</span>
-            </button>
-          ))}
-        </div>
+        <div className="mt-4"><PickGrid names={still.filter((p) => p.name !== busting).map((p) => p.name)} onPick={(name) => bust(name)} testPrefix="ko" searchPlaceholder="Who knocked them out?" /></div>
         <button type="button" className="btn btn-s mt-4" onClick={() => bust(null)}>{t.bounty ? "Nobody (no bounty paid)" : "Skip"}</button>
       </Sheet>
       <AddNameSheet
@@ -245,7 +243,7 @@ export function TourneyScreen() {
         onClose={() => setAddOpen(false)}
         title="Late entry"
         line={`They buy in for ${money(t.buyIn)}.`}
-        suggestions={club.roster.filter((name) => !t.players.some((p) => samePerson(p.name, name)))}
+        suggestions={club.rosterByPlay.filter((name) => !t.players.some((p) => samePerson(p.name, name)))}
         onAdd={(name) => {
           setAddOpen(false);
           if (t.players.some((p) => samePerson(p.name, name))) return;
@@ -453,7 +451,7 @@ export function TourneyResultScreen({ tournamentId }: { tournamentId?: number })
         onClose={() => setAddOpen(false)}
         title="Add a player"
         line="Added in the next place down."
-        suggestions={club.roster.filter((name) => !draft.rows.some((r) => samePerson(r.name, name)))}
+        suggestions={club.rosterByPlay.filter((name) => !draft.rows.some((r) => samePerson(r.name, name)))}
         onAdd={(name) => {
           setAddOpen(false);
           if (draft.rows.some((r) => samePerson(r.name, name))) return;
