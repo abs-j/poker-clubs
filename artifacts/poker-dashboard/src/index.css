@@ -95,6 +95,10 @@
     outline-offset: 2px;
   }
   input, textarea, select { font-size: 16px; }
+
+  /* Inside the iOS app shell: no text selection or long-press callouts outside form fields. */
+  html.native-app body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html.native-app :is(input, textarea, [contenteditable="true"]) { -webkit-user-select: text; user-select: text; }
 }
 
 @layer components {

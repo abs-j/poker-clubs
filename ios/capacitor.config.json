@@ -1,0 +1,19 @@
+{
+  "appId": "com.abhayjhade.pokerclubs",
+  "appName": "Poker Clubs",
+  "webDir": "www",
+  "backgroundColor": "#09100d",
+  "server": {
+    "url": "https://pokerclubs.abhayjhade.com/dashboard",
+    "allowNavigation": [
+      "pokerclubs.abhayjhade.com"
+    ]
+  },
+  "ios": {
+    "path": "native",
+    "contentInset": "never",
+    "backgroundColor": "#09100d",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "appendUserAgent": "PokerClubsApp"
+}
