@@ -1130,7 +1130,8 @@ await check("a live tournament with top-ups and knockouts saves its prizes", asy
   await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-t"]').length === 2, { timeout: 15000 });
   const dash = await (await api("/api/poker/dashboard", { jar: browseJar })).json();
   const saved = dash.tournaments.find((t) => t.title !== "Browse Freezeout");
-  expect(saved && saved.totalCollected === 90, `expected 4 x $20 + one $10 top-up, got ${saved?.totalCollected}`);
+  // New games default to a $10 buy-in.
+  expect(saved && saved.totalCollected === 50, `expected 4 x $10 + one $10 top-up, got ${saved?.totalCollected}`);
   const ann = saved.results.find((r) => r.player === "Ann");
   expect(ann.finishPlace === 1 && ann.topUp === true && ann.knockouts === 3, `Ann's result: ${JSON.stringify(ann)}`);
 });
