@@ -7,7 +7,7 @@ import { accountApi, type NightSettlement } from "@/lib/account-api";
 import { SETTLE_KEY, TOOLS_KEY, useClub, type Game } from "../data";
 import { dayLabel, dayNum, dowShort, errorText, firstName, money, monthTitle, nameKey, netColor, netTone, ordinal, placeColor, plural, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, Empty, ErrorLine, FaceStack, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
+import { Avatar, Card, Empty, ErrorLine, FaceStack, PickGrid, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
 
 type Filter = "all" | "cash" | "tournament";
 const NOTES_KEY = ["night-notes"];
@@ -386,19 +386,12 @@ function SettlePanel({ nightId }: { nightId: number }) {
         <ErrorLine text={error} />
       </Card>
       <Sheet open={bankOpen} onClose={() => setBankOpen(false)} title="Who held the cash?" line="Everyone settles with the bank." testId="sheet-bank">
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {data.lines.map((line) => (
-            <button
-              type="button"
-              key={line.playerId}
-              onClick={() => accountApi.setNightBank(nightId, line.name).then((next) => { apply(next); setBankOpen(false); }).catch((problem) => setError(errorText(problem)))}
-              className="flex flex-col items-center gap-1.5 rounded-2xl border p-2.5"
-              style={{ background: samePerson(line.name, data.bankName) ? "rgba(200,245,96,0.1)" : "#1B1E27", borderColor: samePerson(line.name, data.bankName) ? "#C8F560" : "transparent" }}
-            >
-              <Avatar name={line.name} size={40} />
-              <span className="text-xs font-semibold">{firstName(line.name)}</span>
-            </button>
-          ))}
+        <div className="mt-4">
+          <PickGrid
+            names={data.lines.map((line) => line.name)}
+            selected={(name) => samePerson(name, data.bankName)}
+            onPick={(name) => accountApi.setNightBank(nightId, name).then((next) => { apply(next); setBankOpen(false); }).catch((problem) => setError(errorText(problem)))}
+          />
         </div>
         {data.bankName && (
           <button type="button" className="btn btn-s mt-4" onClick={() => accountApi.setNightBank(nightId, null).then((next) => { apply(next); setBankOpen(false); }).catch((problem) => setError(errorText(problem)))}>No bank</button>

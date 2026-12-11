@@ -17,6 +17,9 @@ import { BadgeIcons, ClubBuzz, LastGameCard, PointsSheet, SeasonHighlights } fro
 type Mode = "money" | "points";
 type Sort = "net" | "games" | "wins" | "avg" | "roi";
 
+/** Long clubs show the top of the list and a button for the rest. */
+const LIST_FROM = 10;
+
 const SORTS: Array<{ id: Sort; label: string }> = [
   { id: "net", label: "Net" },
   { id: "games", label: "Games" },
@@ -48,6 +51,7 @@ export function StandingsScreen() {
   const [mode, setMode] = useState<Mode>("money");
   const [sort, setSort] = useState<Sort>("net");
   const [pointsRow, setPointsRow] = useState<PointsRow | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const thisYear = new Date().getFullYear();
 
   const periodGames = useMemo(() => (period === "ALL" ? club.games : club.games.filter((g) => g.month === period)), [club.games, period]);
@@ -88,6 +92,7 @@ export function StandingsScreen() {
         {club.live.open && <LiveBanner />}
         <SettleCards />
         <LastGameCard />
+        <ClubBuzz />
         {club.games.length === 0 ? (
           <div className="mt-4">
             <Empty
@@ -140,7 +145,7 @@ export function StandingsScreen() {
               <Empty title="No points yet" body="Points start once a game this month has enough players." />
             ) : (
               <Card className="overflow-hidden py-1" testId="list-standings">
-                {listRows.map((row, index) => {
+                {(showAll || listRows.length <= LIST_FROM + 5 ? listRows : listRows.slice(0, LIST_FROM)).map((row, index) => {
                   const me = samePerson(row.name, club.me);
                   return (
                     <button
@@ -171,8 +176,12 @@ export function StandingsScreen() {
                 })}
               </Card>
             )}
+            {listRows.length > LIST_FROM + 5 && (
+              <button type="button" className="btn btn-s btn-sm mt-2.5 w-full" data-testid="button-show-all" onClick={() => setShowAll((x) => !x)}>
+                {showAll ? `Show the top ${LIST_FROM}` : `Show all ${listRows.length}`}
+              </button>
+            )}
             {period !== "ALL" && <SeasonHighlights month={period} />}
-            <ClubBuzz />
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" className="card flex items-center gap-2.5 p-3.5 text-left text-sm font-semibold" onClick={() => nav.push({ name: "trends" })} data-testid="link-trends">
                 <TrendIcon className="h-5 w-5 text-lime" />Trends

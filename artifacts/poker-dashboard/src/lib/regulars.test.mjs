@@ -19,3 +19,17 @@ test("the recent window counts back from the latest game, not today", () => {
   assert.deepEqual([...regularPlayers(games)], ["dee"]);
   assert.equal(regularPlayers([]).size, 0);
 });
+
+test("pickers put tonight's likely players first", async () => {
+  const { byRecentPlay, matchName } = await import("./regulars.ts");
+  const games = [
+    game("2026-01-05", "Old Timer", "Ana"),
+    game("2026-11-01", "Ana", "Ben"),
+    game("2026-11-08", "Ben"),
+    game("2026-11-15", "Ben", "Cy"),
+  ];
+  assert.deepEqual(byRecentPlay(["Zed", "Old Timer", "Cy", "Ana", "Ben"], games), ["Ben", "Cy", "Ana", "Old Timer", "Zed"]);
+  assert.ok(matchName("Maya Brooks", "bro"));
+  assert.ok(matchName("Maya Brooks", " maya "));
+  assert.ok(!matchName("Maya Brooks", "zz"));
+});

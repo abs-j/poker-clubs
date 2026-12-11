@@ -12,6 +12,7 @@ import { buildPointsLeaderboard, type PointsRow } from "@/lib/points";
 import type { DashboardPlayer, DashboardSession, ProfitPoint, TournamentEvent, TournamentSnapshot } from "@/lib/earnings-analytics";
 import { useClubSettings, type ClubSettings } from "@/components/club-settings-context";
 import { nameKey, round2 } from "./format";
+import { byRecentPlay } from "@/lib/regulars";
 
 export type GamePlayer = {
   name: string;
@@ -57,6 +58,8 @@ type ClubData = {
   cashSessions: DashboardSession[];
   tournaments: TournamentEvent[];
   roster: string[];
+  /** The roster for pickers: who has played most lately first (see byRecentPlay). */
+  rosterByPlay: string[];
   live: { open: boolean; startedBy: string | null; players: number; buyIns: number };
   /** Cash nights and tournaments in date order, in the shape the chart and badge builders take. */
   chartSessions: ChartSession[];
@@ -216,6 +219,7 @@ export function ClubDataProvider({ memberName, platformAdmin, signOut, children,
     if (meName) names.set(nameKey(meName), meName);
     return [...names.values()].sort((a, b) => a.localeCompare(b));
   }, [allTime, meName]);
+  const rosterByPlay = useMemo(() => byRecentPlay(roster, games), [roster, games]);
 
   const refresh = useCallback(async () => {
     await client.invalidateQueries();
@@ -236,6 +240,7 @@ export function ClubDataProvider({ memberName, platformAdmin, signOut, children,
     cashSessions,
     tournaments,
     roster,
+    rosterByPlay,
     live: {
       open: live?.sessionStatus === "open",
       startedBy: live?.startedBy ?? null,
@@ -249,7 +254,7 @@ export function ClubDataProvider({ memberName, platformAdmin, signOut, children,
     platformAdmin,
     signOut,
     refresh,
-  }), [settings, data, meName, role, account, games, months, allTime, cashSessions, tournaments, roster, live, chartSessions, careers, badges, pointsFor, platformAdmin, signOut, refresh]);
+  }), [settings, data, meName, role, account, games, months, allTime, cashSessions, tournaments, roster, rosterByPlay, live, chartSessions, careers, badges, pointsFor, platformAdmin, signOut, refresh]);
 
   if (dashboard.isLoading) return <>{loading}</>;
   if (dashboard.isError || !data) {

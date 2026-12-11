@@ -27,3 +27,35 @@ export function regularPlayers(games: ReadonlyArray<{ date: string; players: Rea
   }
   return new Set([...total].filter(([player, count]) => count >= REGULAR_MIN_GAMES && (recent.get(player) ?? 0) >= REGULAR_MIN_RECENT).map(([player]) => player));
 }
+
+/**
+ * Names ordered for pickers: whoever has played most in the last REGULAR_RECENT_DAYS before the
+ * club's latest game first, then whoever played most recently, then A to Z. In a club of 70 the
+ * people likely to be at the table tonight are on the first screen.
+ */
+export function byRecentPlay(names: ReadonlyArray<string>, games: ReadonlyArray<{ date: string; players: ReadonlyArray<{ name: string }> }>): string[] {
+  const latest = games.reduce((max, game) => (game.date > max ? game.date : max), "");
+  const cutoff = latest ? new Date(Date.parse(`${latest.slice(0, 10)}T00:00:00Z`) - REGULAR_RECENT_DAYS * 86_400_000).toISOString().slice(0, 10) : "";
+  const recent = new Map<string, number>();
+  const last = new Map<string, string>();
+  for (const game of games) {
+    const day = game.date.slice(0, 10);
+    for (const player of new Set(game.players.map((p) => key(p.name)))) {
+      if (day >= cutoff) recent.set(player, (recent.get(player) ?? 0) + 1);
+      if (day > (last.get(player) ?? "")) last.set(player, day);
+    }
+  }
+  return [...names].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    return (recent.get(kb) ?? 0) - (recent.get(ka) ?? 0) || (last.get(kb) ?? "").localeCompare(last.get(ka) ?? "") || a.localeCompare(b);
+  });
+}
+
+/** Names matching a search: any word of the name starting with what was typed, or the whole name containing it. */
+export function matchName(name: string, query: string): boolean {
+  const q = key(query);
+  if (!q) return true;
+  const n = key(name);
+  return n.includes(q) || n.split(" ").some((part) => part.startsWith(q));
+}

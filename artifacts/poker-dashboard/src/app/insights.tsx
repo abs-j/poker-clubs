@@ -239,23 +239,27 @@ export function ClubBuzz() {
     return buildBuzz(club.chartSessions, 5, points);
   }, [club]);
   if (!items.length) return null;
+  // A swipeable strip near the top of Standings, so it's seen before the leaderboard, not after it.
   return (
-    <>
-      <SectionTitle>Club buzz</SectionTitle>
-      <Card className="grid gap-3 p-4" testId="card-club-buzz">
+    <section className="mt-4" aria-label="Club buzz">
+      <div className="mb-2 flex items-baseline justify-between px-1">
+        <span className="lbl">Club buzz</span>
+        {items.length > 1 && <span className="text-[11px] text-muted-foreground">Swipe for more</span>}
+      </div>
+      <div className="scroll-x -mx-4 flex snap-x snap-mandatory gap-2.5 px-4" data-testid="card-club-buzz">
         {items.map((item) => {
           const Icon = item.tone === "up" ? ArrowUpRight : Info;
           return (
-            <div key={item.id} className="flex items-start gap-3">
-              <span className={`mt-0.5 flex h-7 w-7 flex-none items-center justify-center rounded-lg ${item.tone === "up" ? "bg-lime/12 text-lime" : "bg-violet/15 text-violet"}`}>
+            <div key={item.id} className={`card flex min-h-[76px] flex-none snap-start items-start gap-3 p-3.5 ${items.length > 1 ? "w-[82%]" : "w-full"}`}>
+              <span className={`mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-lg ${item.tone === "up" ? "bg-lime/12 text-lime" : "bg-violet/15 text-violet"}`}>
                 <Icon className="h-4 w-4" />
               </span>
-              <p className="text-[14px] leading-6">{item.text}</p>
+              <p className="text-[14px] leading-[1.35rem]">{item.text}</p>
             </div>
           );
         })}
-      </Card>
-    </>
+      </div>
+    </section>
   );
 }
 
