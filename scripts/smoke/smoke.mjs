@@ -783,6 +783,37 @@ console.log("\nAccounts and clubs");
     const write = await api("/api/clubs/current/settings", { jar: guest, method: "PUT", body: { name: "Hijacked" } });
     expect(write.status === 401, `expected 401, got ${write.status}`);
   });
+
+  await check("Club Buzz, smart import and scheduled games with RSVPs work over the API", async () => {
+    const buzz = await api("/api/clubs/current/buzz?tone=banter", { jar: owner });
+    expect(buzz.ok, `buzz ${buzz.status}`);
+    const buzzJson = await buzz.json();
+    expect(Array.isArray(buzzJson.items) && buzzJson.items.length > 0 && buzzJson.ai === false, `unexpected buzz: ${JSON.stringify(buzzJson)}`);
+
+    const smartText = "Date,Player,Buy-in,Cash-out\n2026-08-01,Smart A,10,20\n2026-08-01,Smart B,10,0";
+    const preview = await api("/api/clubs/current/import/smart/preview", { jar: owner, method: "POST", body: { text: smartText } });
+    expect(preview.ok, `smart preview ${preview.status}`);
+    const previewJson = await preview.json();
+    expect(previewJson.method === "standard" && previewJson.nights.length === 1, `unexpected smart preview: ${JSON.stringify(previewJson)}`);
+    const imported = await api("/api/clubs/current/import/smart", { jar: owner, method: "POST", body: { nights: previewJson.nights } });
+    expect(imported.status === 201, `smart import ${imported.status}`);
+    const { batchId } = await imported.json();
+    expect((await api(`/api/clubs/current/import/${batchId}`, { jar: owner, method: "DELETE" })).ok, "smart import undo failed");
+
+    const startsAt = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    expect((await api("/api/clubs/current/schedule", { jar: guest, method: "POST", body: { startsAt, kind: "cash", repeat: "none" } })).status === 401, "a member should not schedule games");
+    const scheduled = await api("/api/clubs/current/schedule", {
+      jar: owner, method: "POST",
+      body: { startsAt, kind: "cash", title: "Friday Night", location: "Sam's", buyIn: "20", seats: "8", repeat: "none" },
+    });
+    expect(scheduled.status === 201, `schedule ${scheduled.status}`);
+    const { id: gameId } = await scheduled.json();
+    const rsvp = await api(`/api/clubs/current/schedule/${gameId}/rsvp`, { jar: guest, method: "PUT", body: { status: "in" } });
+    expect(rsvp.ok, `rsvp ${rsvp.status}`);
+    const rsvpJson = await rsvp.json();
+    expect(rsvpJson.games[0]?.rsvps?.going?.includes("Smoke Guest"), `guest missing from going: ${JSON.stringify(rsvpJson)}`);
+    expect((await api(`/api/clubs/current/schedule/${gameId}`, { jar: owner, method: "DELETE" })).status === 204, "unschedule failed");
+  });
 }
 
 console.log("\nSeeding a club for the browser walkthrough");
@@ -958,6 +989,24 @@ await check("Trends draws running totals, and tournament standings rank tourname
   await back();
 });
 
+await check("Standings shows Club Buzz and opens Insights with leaders and head to head", async () => {
+  await home();
+  await visible('[data-testid="card-club-buzz"]');
+  await tap('[data-testid="button-buzz-tone"]');
+  await waitForText(/Buzz voice/);
+  await page.keyboard.press("Escape");
+  await sleep(250);
+  await tap('[data-testid="link-insights"]');
+  await visible('[data-testid="insights-totals"]');
+  await visible('[data-testid="insights-leaders"]');
+  await visible('[data-testid="insights-h2h"]');
+  await tap('[data-testid="h2h-pick-b"]');
+  await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] button').length >= 2, { timeout: 10000 });
+  await page.keyboard.press("Escape");
+  await sleep(250);
+  await back();
+});
+
 await check("Games can be filtered to one player's games", async () => {
   await home();
   await tap('[data-testid="tab-games"]');
@@ -987,6 +1036,7 @@ await check("Games lists cash games and the tournament, and a game opens its res
   await tap('[data-testid="seg-all"]');
   await tap('[data-testid^="game-c"]');
   await visible('[data-testid="list-results"]');
+  await visible('[data-testid="button-share-results"]');
   await back();
 });
 
@@ -1000,7 +1050,7 @@ await check("You, rules, members, invite, settings, import and jackpot open for 
     ["menu-members", "list-members"],
     ["menu-invite", "invite-qr"],
     ["menu-settings", "button-save-settings"],
-    ["menu-data", "panel-club-data"],
+    ["menu-data", "section-smart-import"],
     ["menu-jackpot", "text-jackpot-total"],
     ["menu-account", "text-account-email"],
   ]) {
@@ -1027,10 +1077,40 @@ await check("the owner makes an invite link with a QR code", async () => {
   await back();
 });
 
+await check("Chips, scheduled games with RSVPs, Run it back and Count chips work in Record", async () => {
+  await home();
+  await tap('[data-testid="tab-record"]');
+  await tap('[data-testid="link-chips"]');
+  await visible('[data-testid="text-chip-total"]');
+  await visible('[data-testid="starting-stack"]');
+  await fill('[data-testid="chip-count-black"]', "2");
+  await waitForText(/\$50/);
+  await back();
+
+  await tap('[data-testid="link-schedule"]');
+  await tap('[data-testid="button-schedule-save"]');
+  await waitForText(/ON THE CALENDAR|On the calendar/);
+  await back();
+  await tap('[data-testid="tab-standings"]');
+  await visible('[data-testid="card-next-game"]');
+  await tap('[data-testid="rsvp-in"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="rsvp-in"]')?.getAttribute("aria-pressed") === "true", { timeout: 10000 });
+  await tap('[data-testid="tab-record"]');
+  await tap('[data-testid="link-schedule"]');
+  await waitForText(/ON THE CALENDAR|On the calendar/);
+  await tap(".row-item");
+  await waitForText(/Remove from the calendar/);
+  await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /Remove from the calendar/.test(b.textContent ?? ""))?.click());
+  await tap('[data-testid="button-confirm"]');
+  await waitForText(/Schedule a game/);
+  await home();
+});
+
 await check("a live cash game: seat players, buy in, cash out, change an entry with a reason, finish", async () => {
   await home();
   await tap('[data-testid="tab-record"]');
   await tap('[data-testid="record-cash"]');
+  await visible('[data-testid="button-run-it-back"]');
   for (const name of ["Ann", "Bo"]) await tap(`[data-testid="seat-${name}"]`);
   await tap('[data-testid="button-start-game"]');
   await visible('[data-testid="live-table"]');
@@ -1038,7 +1118,11 @@ await check("a live cash game: seat players, buy in, cash out, change an entry w
   await tap('[data-testid="rebuy-Ann"]');
   await waitForText(/2 buy-ins/);
   await tap('[data-testid="live-player-Ann"]');
-  await fill('[data-testid="input-amount"]', "50");
+  await tap('[data-testid="button-count-chips"]');
+  await visible('[data-testid="sheet-chip-count"]');
+  await fill('[data-testid="chip-count-black"]', "2");
+  await tap('[data-testid="button-use-chip-total"]');
+  await visible('[data-testid="button-cash-out"]');
   await tap('[data-testid="button-cash-out"]');
   await visible('[data-testid="sheet-player"]', 5000).then(() => sleep(400)).catch(() => undefined);
   await page.screenshot({ path: `${OUT}/live.png` });
