@@ -95,6 +95,14 @@
     outline-offset: 2px;
   }
   input, textarea, select { font-size: 16px; }
+
+  /* Inside the iOS app shell: no text selection or long-press callouts outside form fields. */
+  html.native-app body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html.native-app :is(input, textarea, [contenteditable="true"]) { -webkit-user-select: text; user-select: text; }
+  /* In the iOS app the web view itself never scrolls; #root does. WKWebView otherwise lets fixed bars
+     (the tab bar, footer buttons) drift up the screen while the page scrolls. */
+  html.native-app, html.native-app body { height: 100%; overflow: hidden; }
+  html.native-app #root { height: 100%; overflow-y: auto; overscroll-behavior: none; }
 }
 
 @layer components {

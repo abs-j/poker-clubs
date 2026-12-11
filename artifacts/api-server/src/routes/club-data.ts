@@ -3,7 +3,11 @@ import { adminClubId, memberClubId, requireAdminSession, requireMemberSession, t
 import { isClubAdmin, resolveClubContext } from "../lib/club-access";
 import { canManageNight, LedgerPermissionError, type LedgerActor } from "../lib/ledger-permissions";
 import { liveSessionRole } from "../lib/live-activity";
-import { BankError, changeNightBank, changeSettled, getNightSettlement, loadNightForEdit, loadSettleUp, recordedSessionNumbers, settleNightsBefore } from "../lib/night-settlement";
+import { BankError, changeNightBank, changeSettled, claimPaid, getNightSettlement, loadNightForEdit, loadSettleUp, prepareReminder, recordedSessionNumbers, SettleInputError, settleNightsBefore } from "../lib/night-settlement";
+import { emailMode, sendEmail } from "../lib/email";
+import { paymentReminderMessage } from "../lib/email-templates";
+import { inBackground, notifyBankChosen, notifyPaidClaim, notifySettled, pushPublicKey, pushReminder, wantsMoneyEmail } from "../lib/notifications";
+import { trustedOrigin } from "../lib/origins";
 import { recordAdminAction } from "../lib/admin-audit";
 import { commitTournamentImport, deleteTournament, getTournament, listTournaments, loadTournamentInputs, previewTournamentImport, recordTournament, updateTournament } from "../lib/club-tournaments";
 import { parseTournamentImport } from "../lib/tournament-import";
@@ -361,12 +365,21 @@ router.put("/clubs/current/nights/:id/settlement", requireMemberSession, async (
     return;
   }
   try {
+    const clubId = memberClubId(res);
+    // Ticking everyone at once: only the people who weren't already ticked hear about it.
+    const before = id !== null && body.all === true && body.settled ? await getNightSettlement(clubId, id, actor) : null;
     const settlement = id === null
       ? null
-      : await changeSettled(memberClubId(res), id, actor, body.all === true ? { all: true, settled: body.settled } : { name, settled: body.settled });
-    if (!settlement) {
+      : await changeSettled(clubId, id, actor, body.all === true ? { all: true, settled: body.settled } : { name, settled: body.settled });
+    if (!settlement || id === null) {
       res.status(404).json({ error: "That night has no settle-up." });
       return;
+    }
+    if (body.settled) {
+      const ticked = body.all === true
+        ? settlement.lines.filter((line) => line.settled && line.netCents !== 0 && !before?.lines.find((was) => was.name === line.name)?.settled).map((line) => line.name)
+        : [name];
+      inBackground("settled", () => notifySettled(clubId, id, ticked, actor.name));
     }
     res.json(settlement);
   } catch (error) {
@@ -376,6 +389,98 @@ router.put("/clubs/current/nights/:id/settlement", requireMemberSession, async (
     }
     if (error instanceof Error && error.message.includes("nothing to settle")) {
       res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+});
+
+/** The viewer says they paid what they owe on a night: { claimed: true }, or takes it back with false. */
+router.post("/clubs/current/nights/:id/paid", requireMemberSession, async (req, res): Promise<void> => {
+  const actor = ledgerActor(res);
+  const id = nightIdParam(String(req.params.id));
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  if (typeof req.body?.claimed !== "boolean") {
+    res.status(400).json({ error: "Say whether you've paid." });
+    return;
+  }
+  try {
+    const clubId = memberClubId(res);
+    const settlement = id === null ? null : await claimPaid(clubId, id, actor, req.body.claimed);
+    if (!settlement || id === null) {
+      res.status(404).json({ error: "That night has no settle-up." });
+      return;
+    }
+    if (req.body.claimed) inBackground("paid claim", () => notifyPaidClaim(clubId, id, actor.name));
+    res.json(settlement);
+  } catch (error) {
+    if (error instanceof SettleInputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+});
+
+/** Emails a player who still owes on a night: { name }. The host, the bank or an admin; once a day per person. */
+router.post("/clubs/current/nights/:id/remind", requireMemberSession, async (req, res): Promise<void> => {
+  const actor = ledgerActor(res);
+  const id = nightIdParam(String(req.params.id));
+  const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 80) : "";
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  if (!name) {
+    res.status(400).json({ error: "Choose who to remind." });
+    return;
+  }
+  if (emailMode() === "off" && !pushPublicKey()) {
+    res.status(503).json({ error: "Email and push aren't set up on this server, so reminders can't be sent." });
+    return;
+  }
+  const clubId = memberClubId(res);
+  try {
+    const reminder = id === null ? null : await prepareReminder(clubId, id, actor, name);
+    if (!reminder) {
+      res.status(404).json({ error: "That night has no settle-up." });
+      return;
+    }
+    const club = await getClubSettings(clubId);
+    const amount = new Intl.NumberFormat("en-AU", { style: "currency", currency: club.currency || "AUD" }).format(reminder.cents / 100);
+    const date = new Date(`${reminder.date}T12:00:00Z`).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+    // Only ever our own address in an emailed link (see origins.ts).
+    const origin = req.get("origin");
+    const base = (process.env.APP_URL ?? "").replace(/\/+$/, "") || (trustedOrigin(origin) ? origin : "");
+    const pushed = await pushReminder(clubId, id as number, { name: reminder.name, amount, date, bank: reminder.bank });
+    const emailIt = emailMode() !== "off" && !!base && (await wantsMoneyEmail(clubId, reminder.name));
+    if (!emailIt && pushed === 0) {
+      res.status(emailMode() === "off" || !base ? 503 : 409).json({ error: emailMode() === "off" || !base ? "Email isn't set up, and they have no device with notifications on." : "They've turned off money emails and have no device with notifications on." });
+      return;
+    }
+    if (emailIt) await sendEmail(paymentReminderMessage({
+      to: reminder.to,
+      name: reminder.name,
+      amount,
+      date,
+      club: club.name,
+      bank: reminder.bank,
+      payId: reminder.bankPay?.payId ?? null,
+      payNote: reminder.bankPay?.payNote ?? null,
+      url: `${base}/dashboard?club=${clubId}&night=${id}`,
+    }));
+    await reminder.log();
+    res.json({ sent: true });
+  } catch (error) {
+    if (error instanceof SettleInputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    if (error instanceof LedgerPermissionError) {
+      res.status(403).json({ error: error.message });
       return;
     }
     throw error;
@@ -440,11 +545,13 @@ router.put("/clubs/current/nights/:id/bank", requireMemberSession, async (req, r
     return;
   }
   try {
-    const settlement = id === null ? null : await changeNightBank(memberClubId(res), id, actor, name || null);
-    if (!settlement) {
+    const clubId = memberClubId(res);
+    const settlement = id === null ? null : await changeNightBank(clubId, id, actor, name || null);
+    if (!settlement || id === null) {
       res.status(404).json({ error: "That night no longer exists." });
       return;
     }
+    if (settlement.bankName) inBackground("bank chosen", () => notifyBankChosen(clubId, id, new Date()));
     res.json(settlement);
   } catch (error) {
     if (error instanceof LedgerPermissionError) {

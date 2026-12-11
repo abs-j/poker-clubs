@@ -45,3 +45,68 @@ export function resetPasswordMessage(input: { to: string; name: string; url: str
   });
   return { to: input.to, subject: `Reset your ${appName()} password`, html, text };
 }
+
+/** A nudge from the bank or host: what is owed for a game and how to pay it. Poker Clubs never handles the money. */
+export function paymentReminderMessage(input: {
+  to: string;
+  name: string;
+  amount: string;
+  date: string;
+  club: string;
+  bank: string | null;
+  payId: string | null;
+  payNote: string | null;
+  url: string;
+}): EmailMessage {
+  const payTo = input.bank ? firstName(input.bank) : "the host";
+  const how = [input.payId ? `PayID or account: ${input.payId}` : "", input.payNote ?? ""].filter(Boolean).join(". ");
+  const { html, text } = layout({
+    heading: `You owe ${input.amount} from ${input.date}`,
+    paragraphs: [
+      `Hi ${firstName(input.name)}, a reminder from ${input.club}: you still owe ${input.amount} to ${payTo} for the game on ${input.date}.`,
+      how ? `How to pay ${payTo}: ${how}.` : `Ask ${payTo} how they'd like to be paid.`,
+      `Once you've paid, open the game and tap "I've paid" so ${payTo} can tick you off.`,
+    ],
+    button: { label: "Open Poker Clubs", url: input.url },
+    footer: `${appName()} only records results; it never handles money. You got this because ${payTo} sent a reminder.`,
+  });
+  return { to: input.to, subject: `${input.club}: you owe ${input.amount} from ${input.date}`, html, text };
+}
+
+/** Sent once when a recorded game leaves someone owing the bank. */
+export function owedMessage(input: {
+  to: string;
+  name: string;
+  amount: string;
+  date: string;
+  club: string;
+  bank: string;
+  payId: string | null;
+  payNote: string | null;
+  url: string;
+}): EmailMessage {
+  const payTo = firstName(input.bank);
+  const how = [input.payId ? `PayID or account: ${input.payId}` : "", input.payNote ?? ""].filter(Boolean).join(". ");
+  const { html, text } = layout({
+    heading: `You owe ${payTo} ${input.amount}`,
+    paragraphs: [
+      `Hi ${firstName(input.name)}, the ${input.club} game on ${input.date} is in. ${payTo} held the cash, and you owe ${input.amount}.`,
+      how ? `How to pay ${payTo}: ${how}.` : `Ask ${payTo} how they'd like to be paid.`,
+      `Once you've paid, open the game and tap "I've paid" so ${payTo} can tick you off.`,
+    ],
+    button: { label: "Open the game", url: input.url },
+    footer: `${appName()} only records results; it never handles money. Turn these emails off under You, then Notifications.`,
+  });
+  return { to: input.to, subject: `${input.club}: you owe ${payTo} ${input.amount} from ${input.date}`, html, text };
+}
+
+/** The Monday summary: last week's games, where you stand this month and what is still owed. */
+export function weeklyDigestMessage(input: { to: string; name: string; club: string; subjectBit: string; lines: string[]; url: string }): EmailMessage {
+  const { html, text } = layout({
+    heading: `Your week at ${input.club}`,
+    paragraphs: [`Hi ${firstName(input.name)},`, ...input.lines],
+    button: { label: "See the standings", url: input.url },
+    footer: `You get this on Mondays after a week with games or money still owed. Turn it off under You, then Notifications.`,
+  });
+  return { to: input.to, subject: `${input.club}: ${input.subjectBit}`, html, text };
+}

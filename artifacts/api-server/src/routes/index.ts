@@ -11,9 +11,11 @@ import avatarsRouter from "./avatars";
 import pokerRouter from "./poker";
 import adminRouter from "./admin";
 import platformUsageRouter from "./platform-usage";
+import internalRouter from "./internal";
 
 const router: IRouter = Router();
 
+router.use(internalRouter);
 router.use(healthRouter);
 router.use(authRouter);
 router.use(clubsRouter);

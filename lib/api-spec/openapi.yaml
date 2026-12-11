@@ -578,7 +578,8 @@ components:
           enum: [buy_in, cash_out]
         amount:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
+          description: Zero is allowed only for a cash-out (the player left with nothing).
         attributedPlayer:
           type: string
           maxLength: 80
@@ -600,7 +601,8 @@ components:
           enum: [buy_in, cash_out]
         amount:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
+          description: Zero is allowed only for a cash-out (the player left with nothing).
         attributedPlayer:
           type: string
           maxLength: 80

@@ -13,6 +13,7 @@ import { JoinPage, ResetPasswordPage, WelcomeFlow } from "./views/welcome";
 import { AccountDeletionPage, PrivacyPage, TermsPage } from "./views/legal";
 import { ClubDataProvider, useClub } from "./app/data";
 import { NavProvider, useNav, type Route as Screen } from "./app/nav";
+import { useNotificationLink } from "./app/notifications";
 import { AvatarSource, Column, ConfirmHost, SkeletonList, TabBar, ToastHost } from "./app/ui";
 import { StandingsScreen } from "./app/screens/standings";
 import { ProfileScreen } from "./app/screens/profile";
@@ -114,6 +115,7 @@ function Shell() {
   const club = useClub();
   useMemberUsageTracking(usageSection(nav.route));
   useNewBadgeToast();
+  useNotificationLink();
   return (
     <Column>
       <main key={`${nav.depth}-${nav.route.name}`} className="tab-safe">

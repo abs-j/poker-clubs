@@ -89,7 +89,8 @@ export type TournamentDraft = {
     payout: number | null;
   }>;
 };
-export type GameNightRef = { id: number; sessionNumber: number; date: string; source: "live" | "import" | "manual" };
+/** `source` is sent to admins only. */
+export type GameNightRef = { id: number; sessionNumber: number; date: string; source?: "live" | "import" | "manual" };
 export type GameTools = {
   admin: boolean;
   canReopen: boolean;
@@ -213,7 +214,15 @@ export type SettleLine = {
   settled: boolean;
   settledAt: string | null;
   settledBy: string | null;
+  /** They say they've paid; the bank hasn't confirmed yet. */
+  claimed: boolean;
 };
+/** How someone is paid: a PayID or account, and a note such as "Beem @sam". Poker Clubs never moves money. */
+export type PaymentDetails = { payId: string | null; payNote: string | null };
+/** Each switch is on unless turned off. Push: results, money, leaderboard. Email: emailMoney, emailWeekly. */
+export type NotifyPrefs = { results: boolean; money: boolean; leaderboard: boolean; emailMoney: boolean; emailWeekly: boolean };
+/** pushKey is null when this server can't send push; email is false when it can't send email. */
+export type NotificationSettings = { prefs: NotifyPrefs; devices: number; pushKey: string | null; email: boolean };
 export type SettleState = "none" | "open" | "partial" | "settled";
 export type NightSettlement = {
   nightId: number;
@@ -221,6 +230,10 @@ export type NightSettlement = {
   hostName: string;
   bankName: string | null;
   canSettle: boolean;
+  /** How to pay the bank, when they've saved details. */
+  bankPay: PaymentDetails | null;
+  /** For whoever settles: each player's payment details and whether a reminder can reach them. */
+  people: Array<{ name: string; pay: PaymentDetails | null; canRemind: boolean }>;
   state: SettleState;
   /** Amounts changed after people were ticked settled, so the ticks may be stale. */
   flagged: boolean;
@@ -239,7 +252,7 @@ export type NightEditData = {
   canEdit: boolean;
   players: Array<{ name: string; buyInCents: number; cashOutCents: number; adjustmentCents: number; adjustmentNote: string | null }>;
 };
-export type MineSettleEntry = { nightId: number; sessionNumber: number | null; date: string; cents: number; bank: string | null };
+export type MineSettleEntry = { nightId: number; sessionNumber: number | null; date: string; cents: number; bank: string | null; claimed: boolean };
 export type SettleUpSummary = {
   mine: { owe: MineSettleEntry[]; owed: MineSettleEntry[]; oweCents: number; owedCents: number };
   nights: Array<{ nightId: number; sessionNumber: number | null; date: string; state: SettleState; unsettled: number; canEdit: boolean; flagged: boolean }>;
@@ -247,7 +260,7 @@ export type SettleUpSummary = {
 
 export const accountApi = {
   /** Host or admin: what to do with a gap in tonight's ledger when it closes. */
-  setLedgerResolution: (choice: BalanceChoice) => request<{ mode: string; direction: string; cents: number }>("/api/clubs/current/ledger/resolution", send("PUT", choice)),
+  setLedgerResolution: (choice: RecordBalanceChoice) => request<{ mode: string; direction: string; cents: number }>("/api/clubs/current/ledger/resolution", send("PUT", choice)),
   /** Who is hosting the open night, or the latest closed one, and whether the viewer can run it. */
   liveSessionRole: () => request<LiveSessionRole>("/api/poker/live-session/role", { cache: "no-store" }),
   setLiveHost: (name: string) => request<LiveSessionRole>("/api/poker/live-session/host", send("POST", { name })),
@@ -333,6 +346,15 @@ export const accountApi = {
   /** The night's figures, adjustments, jackpot and bank, for the editor. */
   nightEdit: (nightId: number) => request<NightEditData>(`/api/clubs/current/nights/${nightId}/edit`, { cache: "no-store" }),
   /** The host, the bank or an admin: pick or clear the bank (a player in the club). */
+  claimPaid: (nightId: number, claimed: boolean) => request<NightSettlement>(`/api/clubs/current/nights/${nightId}/paid`, send("POST", { claimed })),
+  remindToPay: (nightId: number, name: string) => request<{ sent: boolean }>(`/api/clubs/current/nights/${nightId}/remind`, send("POST", { name })),
+  paymentDetails: () => request<PaymentDetails>("/api/account/payment-details", { cache: "no-store" }),
+  setPaymentDetails: (details: PaymentDetails) => request<PaymentDetails>("/api/account/payment-details", send("PUT", details)),
+  notifications: () => request<NotificationSettings>("/api/account/notifications", { cache: "no-store" }),
+  setNotifications: (change: Partial<NotifyPrefs>) => request<NotificationSettings>("/api/account/notifications", send("PUT", change)),
+  savePushSubscription: (subscription: PushSubscriptionJSON) => request<{ saved: boolean }>("/api/account/push-subscriptions", send("POST", subscription)),
+  removePushSubscription: (endpoint: string) => request<{ removed: boolean }>("/api/account/push-subscriptions", send("DELETE", { endpoint })),
+  testPush: () => request<{ sent: number }>("/api/account/notifications/test", send("POST", {})),
   setNightBank: (nightId: number, name: string | null) => request<NightSettlement>(`/api/clubs/current/nights/${nightId}/bank`, send("PUT", { name })),
   updateNight: (id: number, input: { date: string; players: NightPlayerInput[]; jackpot?: string; notes?: string; bank?: string | null }) =>
     request<{ id: number; date: string; players: number }>(`/api/clubs/current/sessions/${id}`, send("PATCH", input)),

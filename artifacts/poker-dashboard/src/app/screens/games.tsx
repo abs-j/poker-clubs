@@ -7,6 +7,7 @@ import { accountApi, type NightSettlement } from "@/lib/account-api";
 import { SETTLE_KEY, TOOLS_KEY, useClub, type Game } from "../data";
 import { dayLabel, dayNum, dowShort, errorText, firstName, money, monthTitle, nameKey, netColor, netTone, ordinal, placeColor, plural, samePerson } from "../format";
 import { useNav } from "../nav";
+import { PAY_KEY, PayInfo, PaymentDetailsSheet } from "../pay";
 import { Avatar, Card, Empty, ErrorLine, FaceStack, PickGrid, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
 
 type Filter = "all" | "cash" | "tournament";
@@ -137,6 +138,7 @@ export function GameScreen({ id }: { id: string }) {
   const game = club.games.find((g) => g.key === id);
   const notes = useQuery({ queryKey: NOTES_KEY, queryFn: () => accountApi.nightNotes(), staleTime: 60_000, enabled: game?.kind === "cash" });
   const tools = useQuery({ queryKey: TOOLS_KEY, queryFn: () => accountApi.gameTools(), staleTime: 60_000 });
+  const settleInfo = useQuery({ queryKey: SETTLE_KEY, queryFn: () => accountApi.settleUp(), staleTime: 30_000 });
 
   if (!game) {
     return (
@@ -150,7 +152,8 @@ export function GameScreen({ id }: { id: string }) {
   const note = tournament ? game.event?.notes ?? "" : game.sessionNumber !== null ? notes.data?.notes[String(game.sessionNumber)] ?? "" : "";
   const winner = tournament ? game.players.find((p) => p.place === 1) ?? game.players[0] : game.players[0];
   const maxAbs = Math.max(1, ...game.players.map((p) => Math.abs(p.net)));
-  const canEdit = club.isAdmin || (!tournament && !!game.nightId);
+  // Admins edit any game; the night's host or bank edits a cash game (the settle-up summary knows who).
+  const canEdit = club.isAdmin || (!tournament && !!game.nightId && !!settleInfo.data?.nights.some((n) => n.nightId === game.nightId && n.canEdit));
   const canDelete = club.isAdmin && (tournament ? game.tournamentId !== null : game.nightId !== null);
   // Only the latest game closed at the table can be reopened, by its host or an admin.
   const canReopen = !tournament && !club.live.open && tools.data?.canReopen === true && tools.data.reopenSessionNumber === game.sessionNumber;
@@ -324,6 +327,10 @@ function NoteSheet({ open, initial, onClose, onSave }: { open: boolean; initial:
 function SettlePanel({ nightId }: { nightId: number }) {
   const client = useQueryClient();
   const toast = useToast();
+  const club = useClub();
+  const [payOpen, setPayOpen] = useState(false);
+  const [reminded, setReminded] = useState<string[]>([]);
+  const mineSaved = useQuery({ queryKey: PAY_KEY, queryFn: () => accountApi.paymentDetails(), staleTime: 60_000 });
   const key = ["settlement", nightId];
   const query = useQuery({ queryKey: key, queryFn: () => accountApi.nightSettlement(nightId) });
   const [bankOpen, setBankOpen] = useState(false);
@@ -340,6 +347,14 @@ function SettlePanel({ nightId }: { nightId: number }) {
   const done = lines.filter((line) => line.settled).length;
   const toggle = (name: string, settled: boolean) =>
     accountApi.setSettled(nightId, { name, settled }).then(apply).catch((problem) => setError(errorText(problem)));
+  const fail = (problem: unknown) => setError(errorText(problem));
+  const mine = data.lines.find((line) => samePerson(line.name, club.me) && line.netCents !== 0 && !line.settled);
+  const isBank = !!data.bankName && samePerson(club.me, data.bankName);
+  const hasOwnDetails = !!(mineSaved.data?.payId || mineSaved.data?.payNote);
+  const person = (name: string) => data.people.find((p) => samePerson(p.name, name));
+  const payee = data.bankName ? firstName(data.bankName) : "the host";
+  const remind = (name: string) =>
+    accountApi.remindToPay(nightId, name).then(() => { setReminded((list) => [...list, name]); toast(`Reminder sent to ${firstName(name)}`); }).catch(fail);
 
   return (
     <>
@@ -353,6 +368,35 @@ function SettlePanel({ nightId }: { nightId: number }) {
           {data.canSettle && <button type="button" className="text-sm font-semibold text-lime" data-testid="button-choose-bank" onClick={() => setBankOpen(true)}>{data.bankName ? "Change" : "Set bank"}</button>}
         </div>
         {data.flagged && <p className="mt-3 rounded-xl bg-gold/10 px-3 py-2 text-xs font-semibold text-gold">Amounts changed after some ticks. Check them again.</p>}
+        {mine && !isBank && (
+          <div className="mt-3 rounded-2xl border border-white/[0.08] p-3" data-testid="card-my-settle">
+            {mine.netCents < 0 ? (
+              <>
+                <p className="text-sm"><span className="font-semibold">You owe {payee}</span> <span className="disp num font-bold text-coral">{money(-mine.netCents / 100)}</span></p>
+                {data.bankPay ? <PayInfo pay={data.bankPay} testId="bank-pay" /> : <p className="mt-1 text-xs text-muted-foreground">{data.bankName ? `${payee} hasn't added payment details. Ask them how to pay.` : "No bank was set for this game. Settle with the host."}</p>}
+                {mine.claimed ? (
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <span className="flex-1 text-xs font-semibold text-gold">Waiting for {payee} to confirm</span>
+                    <button type="button" className="text-xs font-semibold text-muted-foreground" onClick={() => accountApi.claimPaid(nightId, false).then(apply).catch(fail)} data-testid="button-unclaim-paid">Undo</button>
+                  </div>
+                ) : (
+                  <button type="button" className="btn btn-p btn-sm mt-2.5 w-full" onClick={() => accountApi.claimPaid(nightId, true).then((next) => { apply(next); toast(`Marked as paid. ${payee} will confirm.`); }).catch(fail)} data-testid="button-claim-paid">I've paid</button>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-sm"><span className="font-semibold">{data.bankName ? `${payee} owes you` : "You're owed"}</span> <span className="disp num font-bold text-lime">{money(mine.netCents / 100)}</span></p>
+                {!hasOwnDetails && <button type="button" className="mt-1 text-xs font-semibold text-lime" onClick={() => setPayOpen(true)}>Add how people pay you</button>}
+                <button type="button" className="btn btn-s btn-sm mt-2.5 w-full" onClick={() => void toggle(mine.name, true)} data-testid="button-got-paid">I've been paid</button>
+              </>
+            )}
+          </div>
+        )}
+        {isBank && !hasOwnDetails && mineSaved.isSuccess && (
+          <button type="button" className="mt-3 w-full rounded-xl bg-lime/10 px-3 py-2.5 text-left text-xs font-semibold text-lime" onClick={() => setPayOpen(true)} data-testid="button-bank-add-pay">
+            You're the bank. Add how people pay you so they can pay straight away.
+          </button>
+        )}
         {lines.length > 0 && (
           <div className="mt-3 grid gap-1">
             {lines.map((line) => {
@@ -360,20 +404,32 @@ function SettlePanel({ nightId }: { nightId: number }) {
               const text = data.bankName
                 ? pays ? `${firstName(line.name)} pays ${firstName(data.bankName)}` : `${firstName(data.bankName)} pays ${firstName(line.name)}`
                 : pays ? `${firstName(line.name)} owes` : `${firstName(line.name)} is owed`;
+              const info = person(line.name);
+              const canRemind = data.canSettle && pays && !line.settled && !line.claimed && info?.canRemind && !reminded.includes(line.name);
               return (
-                <button
-                  type="button"
-                  key={line.playerId}
-                  disabled={!data.canSettle}
-                  aria-pressed={line.settled}
-                  data-testid={`settle-${line.name}`}
-                  onClick={() => void toggle(line.name, !line.settled)}
-                  className="flex min-h-[48px] items-center gap-3 rounded-xl px-1 text-left"
-                >
-                  <span className={`flex h-6 w-6 items-center justify-center rounded-full border-2 ${line.settled ? "border-lime bg-lime text-background" : "border-[#3A3E4A]"}`}>{line.settled && <Check className="h-3.5 w-3.5" strokeWidth={3} />}</span>
-                  <span className={`flex-1 text-[15px] ${line.settled ? "text-muted-foreground line-through" : "font-semibold"}`}>{text}</span>
-                  <span className={`disp num font-bold ${line.settled ? "text-muted-foreground" : ""}`}>{money(Math.abs(line.netCents) / 100)}</span>
-                </button>
+                <div key={line.playerId}>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!data.canSettle}
+                      aria-pressed={line.settled}
+                      data-testid={`settle-${line.name}`}
+                      onClick={() => void toggle(line.name, !line.settled)}
+                      className="flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-xl px-1 text-left"
+                    >
+                      <span className={`flex h-6 w-6 flex-none items-center justify-center rounded-full border-2 ${line.settled ? "border-lime bg-lime text-background" : line.claimed ? "border-gold" : "border-[#3A3E4A]"}`}>{line.settled && <Check className="h-3.5 w-3.5" strokeWidth={3} />}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate text-[15px] ${line.settled ? "text-muted-foreground line-through" : "font-semibold"}`}>{text}</span>
+                        {line.claimed && <span className="block text-xs font-semibold text-gold" data-testid={`claimed-${line.name}`}>Says they've paid{data.canSettle ? ". Tap to confirm." : ""}</span>}
+                      </span>
+                      <span className={`disp num font-bold ${line.settled ? "text-muted-foreground" : ""}`}>{money(Math.abs(line.netCents) / 100)}</span>
+                    </button>
+                    {canRemind && (
+                      <button type="button" className="h-9 flex-none rounded-lg bg-[#1E212B] px-3 text-xs font-bold" onClick={() => void remind(line.name)} data-testid={`remind-${line.name}`}>Remind</button>
+                    )}
+                  </div>
+                  {data.canSettle && !pays && !line.settled && <div className="pb-2 pl-10"><PayInfo pay={info?.pay ?? null} testId={`pay-${line.name}`} /></div>}
+                </div>
               );
             })}
           </div>
@@ -385,6 +441,7 @@ function SettlePanel({ nightId }: { nightId: number }) {
         )}
         <ErrorLine text={error} />
       </Card>
+      <PaymentDetailsSheet open={payOpen} onClose={() => setPayOpen(false)} />
       <Sheet open={bankOpen} onClose={() => setBankOpen(false)} title="Who held the cash?" line="Everyone settles with the bank." testId="sheet-bank">
         <div className="mt-4">
           <PickGrid

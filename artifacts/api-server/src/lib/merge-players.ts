@@ -15,6 +15,7 @@ import {
   memberUsageActivity,
   memberships,
   nightSettlements,
+  settleClaims,
   normalizeNameKey,
   players,
   sessionResults,
@@ -509,6 +510,8 @@ async function applyPlan(tx: Tx, plan: Plan) {
       .where(and(eq(sessionResults.playerId, plan.merge.id), inArray(sessionResults.id, plan.cashMoveIds)));
   }
 
+  // A pending "I've paid" on the merged name is dropped; they can say it again on the combined line.
+  await tx.delete(settleClaims).where(and(eq(settleClaims.clubId, plan.clubId), eq(settleClaims.playerId, plan.merge.id)));
   if (plan.settlementDeleteIds.length > 0) {
     await tx
       .delete(nightSettlements)

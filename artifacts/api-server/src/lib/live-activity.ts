@@ -11,6 +11,7 @@ import {
   players,
 } from "@workspace/db";
 import { logger } from "./logger";
+import { assertLiveAmount } from "./live-activity-player";
 import { nameKey } from "./club-access";
 import { removeNightsForLiveSession, syncClosedLiveSessions } from "./club-sessions";
 import {
@@ -542,9 +543,7 @@ export async function createLiveActivityEvent(input: {
   attributedPlayer?: string;
   comment?: string;
 }): Promise<LiveActivitySnapshot> {
-  if (input.amount <= 0 || !Number.isFinite(input.amount)) {
-    throw new Error("Enter a positive amount.");
-  }
+  assertLiveAmount(input.action, input.amount);
 
   const eventId = input.eventId ?? randomUUID();
   const now = new Date();
@@ -610,9 +609,7 @@ export async function updateLiveActivityEvent(input: {
   attributedPlayer?: string;
   comment: string;
 }): Promise<LiveActivitySnapshot> {
-  if (input.amount <= 0 || !Number.isFinite(input.amount)) {
-    throw new Error("Enter a positive amount.");
-  }
+  assertLiveAmount(input.action, input.amount);
   const comment = input.comment.trim();
   if (!comment || comment.length > 500) {
     throw new Error("Enter a reason between 1 and 500 characters.");

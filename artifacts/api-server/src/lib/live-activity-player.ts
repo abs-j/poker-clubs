@@ -21,3 +21,10 @@ export function resolveAttributedPlayer(
   );
   return existingPlayer ?? normalizedValue;
 }
+
+/** Buy-ins must be positive; a cash-out may be 0 (the player busted and left with nothing). */
+export function assertLiveAmount(action: "buy_in" | "cash_out", amount: number): void {
+  if (!Number.isFinite(amount) || amount < 0 || (amount === 0 && action !== "cash_out")) {
+    throw new Error("Enter a positive amount.");
+  }
+}

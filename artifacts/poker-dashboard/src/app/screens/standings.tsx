@@ -276,14 +276,14 @@ function SettleCards() {
   return (
     <div className="mt-3 grid gap-2" data-testid="card-settle-up">
       {blocks.map((block) => (
-        <button type="button" key={block.label} onClick={() => open(block.entries[0].nightId)} className="card flex items-center gap-3 p-3.5 text-left">
+        <button type="button" key={block.label} onClick={() => open(block.entries[0].nightId)} className="card flex min-w-0 items-center gap-3 p-3.5 text-left">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl" style={{ background: block.tint }}>
             <block.icon className="h-5 w-5" style={{ color: block.color }} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-xs font-semibold text-muted-foreground">{block.label}</span>
             <span className="block truncate text-sm font-semibold">
-              {block.entries.length === 1 ? `${dayLabel(block.entries[0].date)} ${block.to(block.entries[0].bank)}` : `Across ${block.entries.length} games`}
+              {block.entries.every((entry) => entry.claimed) ? `Paid · waiting for ${block.entries.length === 1 && block.entries[0].bank ? firstName(block.entries[0].bank) : "the bank"}` : block.entries.length === 1 ? `${dayLabel(block.entries[0].date)} ${block.to(block.entries[0].bank)}` : `Across ${block.entries.length} games`}
             </span>
           </span>
           <span className="disp num text-lg font-bold" style={{ color: block.color }}>{money(block.cents / 100)}</span>

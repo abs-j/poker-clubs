@@ -70,7 +70,11 @@ export function NavProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const scrollTop = () => window.scrollTo({ top: 0 });
+  // In the iOS app the page itself doesn't scroll, #root does (see index.css), so reset both.
+  const scrollTop = () => {
+    window.scrollTo({ top: 0 });
+    document.getElementById("root")?.scrollTo({ top: 0 });
+  };
 
   const push = useCallback((route: Route) => {
     const next = [...stackRef.current, route];

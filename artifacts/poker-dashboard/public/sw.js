@@ -67,3 +67,43 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// Push notifications: the server sends { title, body, url, tag }. Tapping one opens (or focuses) the app at its url.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch {
+    message = { body: event.data ? event.data.text() : "" };
+  }
+  const title = typeof message.title === "string" && message.title ? message.title : "Poker Clubs";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: typeof message.body === "string" ? message.body : "",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      tag: typeof message.tag === "string" ? message.tag : undefined,
+      data: { url: typeof message.url === "string" ? message.url : "/dashboard" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const raw = event.notification.data && event.notification.data.url;
+  // Only ever open our own pages.
+  const target = new URL(typeof raw === "string" ? raw : "/dashboard", self.location.origin);
+  const url = target.origin === self.location.origin ? target.href : `${self.location.origin}/dashboard`;
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const mine = open.find((client) => new URL(client.url).origin === self.location.origin);
+      if (mine) {
+        await mine.focus();
+        if ("navigate" in mine) return mine.navigate(url);
+        return undefined;
+      }
+      return self.clients.openWindow(url);
+    })(),
+  );
+});
