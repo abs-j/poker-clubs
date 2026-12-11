@@ -181,9 +181,19 @@ export async function syncClosedLiveSessions(clubId: number): Promise<number> {
         players: balanced.players,
       }),
     );
-    if (id !== null) recorded += 1;
+    if (id !== null) {
+      recorded += 1;
+      announceNight(clubId, id);
+    }
   }
   return recorded;
+}
+
+/** Tells the players about a game that was just recorded, in the background. Loaded lazily: notifications imports this module. */
+function announceNight(clubId: number, nightId: number): void {
+  void import("./notifications")
+    .then((notify) => notify.inBackground("game recorded", () => notify.notifyNightRecorded(clubId, nightId)))
+    .catch(() => undefined);
 }
 
 /** The nights a deleted or reset ledger session produced go with it. */
@@ -197,7 +207,7 @@ export async function removeLiveNights(clubId: number): Promise<void> {
   await db.delete(clubSessions).where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.source, "live")));
 }
 
-async function loadNights(clubId: number): Promise<Array<NightInput & { id: number; jackpot: number }>> {
+export async function loadNights(clubId: number): Promise<Array<NightInput & { id: number; jackpot: number }>> {
   const rows = await db
     .select({
       id: clubSessions.id,
@@ -403,6 +413,7 @@ export async function recordManualNight(
     }),
   );
   if (id === null) return { error: "Add at least one player." };
+  announceNight(clubId, id);
   return { id, players: nightPlayers.length, jackpotCents, deductions };
 }
 

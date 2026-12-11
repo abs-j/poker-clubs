@@ -465,6 +465,71 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     assert.equal((await api(`/api/clubs/current/nights/${owed}/settlement`, { jar: guest, method: "PUT", body: { name: "Gil Guest", settled: false } })).status, 403);
   });
 
+  test("notifications: a recorded game pushes each player's result, rank and money, emails what's owed, and payments notify both sides", async () => {
+    const owner = await newClub("Pia Payer");
+    const guest = await join(owner, "Gil Guest");
+    const other = await join(owner, "Oli Other");
+    const subscribe = (jar) => api("/api/account/push-subscriptions", { jar, method: "POST", body: { endpoint: `https://push.invalid/${stamp()}`, keys: { p256dh: "key", auth: "auth" } } });
+    for (const jar of [owner, guest, other]) assert.equal((await subscribe(jar)).status, 201);
+    assert.equal((await api("/api/account/push-subscriptions", { jar: guest, method: "POST", body: { endpoint: "http://insecure.example/x", keys: { p256dh: "k", auth: "a" } } })).status, 400);
+
+    const settings = await bodyOf(await api("/api/account/notifications", { jar: guest }));
+    assert.equal(settings.devices, 1);
+    assert.equal(typeof settings.pushKey, "string");
+    assert.equal(settings.prefs.money, true);
+    assert.equal((await api("/api/account/notifications", { jar: guest, method: "PUT", body: { spam: true } })).status, 400);
+    assert.equal((await bodyOf(await api("/api/account/notifications/test", { jar: guest, method: "POST", body: {} }))).sent, 1);
+
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const month = new Date(`${today.slice(0, 7)}-15T12:00:00Z`).toLocaleDateString("en-AU", { month: "long", timeZone: "UTC" });
+    const record = async (players, bank) => {
+      const response = await api("/api/clubs/current/nights", { jar: owner, method: "POST", body: { date: today, players, bank } });
+      assert.equal(response.status, 201, JSON.stringify(await bodyOf(response.clone())));
+      return (await bodyOf(response)).id;
+    };
+    const pushesFor = async (nightId, count) => {
+      for (let i = 0; i < 40; i += 1) {
+        const pushes = (await bodyOf(await api("/api/dev/pushes"))).pushes.filter((p) => p.url.endsWith(`night=${nightId}`));
+        if (pushes.length >= count) return pushes;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.fail(`expected ${count} pushes for night ${nightId}`);
+    };
+
+    // Oli leads the month, then a game Oli misses puts Pia on top.
+    const first = await record([{ name: "Oli Other", buyIn: "10", cashOut: "20" }, { name: "Gil Guest", buyIn: "20", cashOut: "10" }], null);
+    await pushesFor(first, 2);
+    const second = await record([{ name: "Pia Payer", buyIn: "20", cashOut: "55" }, { name: "Gil Guest", buyIn: "40", cashOut: "5" }], "Pia Payer");
+    const pushes = await pushesFor(second, 3);
+    const bodies = pushes.map((p) => p.body).sort();
+    assert.deepEqual(bodies, [
+      `Pia passed you. You're now 2nd in ${month}.`,
+      `You lost $35, down to 3rd in ${month}. You owe Pia $35.`,
+      `You won $35, in at 1st in ${month}. You're the bank: collect $35.`,
+    ].sort());
+    assert.ok(pushes.every((p) => p.url.startsWith("/dashboard?club=")));
+
+    // Gil gets one email about what's owed; nobody else does.
+    const owedEmails = (await bodyOf(await api("/api/dev/emails"))).emails.filter((e) => e.text.includes(`night=${second}`));
+    assert.equal(owedEmails.length, 1);
+    assert.match(owedEmails[0].to, /^gil-guest-/);
+    assert.match(owedEmails[0].subject, /you owe Pia \$35/);
+
+    // "I've paid" tells the bank; the bank's tick tells the payer.
+    assert.equal((await api(`/api/clubs/current/nights/${second}/paid`, { jar: guest, method: "POST", body: { claimed: true } })).status, 200);
+    assert.ok((await pushesFor(second, 4)).some((p) => p.body === "Gil says they've paid you $35. Tap to confirm."));
+    assert.equal((await api(`/api/clubs/current/nights/${second}/settlement`, { jar: owner, method: "PUT", body: { name: "Gil Guest", settled: true } })).status, 200);
+    assert.ok((await pushesFor(second, 5)).some((p) => p.body === "Pia confirmed your $35 payment. You're all square."));
+
+    // Switching money off stops money pushes; the setting sticks.
+    const off = await bodyOf(await api("/api/account/notifications", { jar: guest, method: "PUT", body: { money: false, results: false, leaderboard: false } }));
+    assert.equal(off.prefs.money, false);
+    const third = await record([{ name: "Pia Payer", buyIn: "10", cashOut: "0" }, { name: "Gil Guest", buyIn: "10", cashOut: "20" }], "Pia Payer");
+    const later = await pushesFor(third, 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(!(await pushesFor(third, later.length)).some((p) => p.body.includes("owes you")), "Gil switched everything off");
+  });
+
   test("editing and deleting a tournament stays inside the club", async () => {
     const owner = await newClub("Nia");
     const guest = await join(owner, "Owen Guest");

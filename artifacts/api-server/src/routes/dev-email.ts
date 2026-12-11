@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import { devOutbox, emailMode } from "../lib/email";
+import { devPushOutbox } from "../lib/notifications";
 
 const router: IRouter = Router();
 
@@ -9,6 +10,14 @@ if (emailMode() === "log" && process.env.NODE_ENV !== "production") {
   router.get("/dev/emails", (_req, res): void => {
     res.set("Cache-Control", "no-store");
     res.json({ emails: devOutbox });
+  });
+}
+
+// Pushes sent to test endpoints (https://push.invalid/...), for the tests. Never in production.
+if (process.env.NODE_ENV !== "production") {
+  router.get("/dev/pushes", (_req, res): void => {
+    res.set("Cache-Control", "no-store");
+    res.json({ pushes: devPushOutbox });
   });
 }
 

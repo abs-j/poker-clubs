@@ -108,3 +108,55 @@ test("the public demo is never intercepted or cached as the app shell", async ()
   assert.equal(await worker.dispatch(worker.request("/demo/assets/index-abc.js")), undefined);
   assert.equal(worker.store.has("/index.html"), false);
 });
+
+function createPushWorker({ windows = [] } = {}) {
+  const listeners = {};
+  const shown = [];
+  const opened = [];
+  const self = {
+    location: { origin: "https://club.test" },
+    skipWaiting: async () => {},
+    registration: { showNotification: async (title, options) => shown.push({ title, ...options }) },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => windows,
+      openWindow: async (url) => opened.push(url),
+    },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+  };
+  vm.runInNewContext(source, { self, caches: {}, URL, Promise, fetch: async () => { throw new Error("no network"); } });
+  const fire = async (type, event) => {
+    let pending;
+    listeners[type]({ ...event, waitUntil: (promise) => { pending = promise; } });
+    await pending;
+  };
+  return { fire, shown, opened };
+}
+
+test("a push shows the server's title, body and link", async () => {
+  const worker = createPushWorker();
+  const payload = { title: "Thursday Club · Fri 4 Dec", body: "You owe Pia $35.", url: "/dashboard?club=1&night=2", tag: "night-2" };
+  await worker.fire("push", { data: { json: () => payload, text: () => JSON.stringify(payload) } });
+  assert.equal(worker.shown.length, 1);
+  assert.equal(worker.shown[0].title, payload.title);
+  assert.equal(worker.shown[0].body, payload.body);
+  assert.equal(worker.shown[0].tag, "night-2");
+  assert.equal(worker.shown[0].data.url, payload.url);
+});
+
+test("tapping a push opens our own page, never another site", async () => {
+  const worker = createPushWorker();
+  const tap = (url) => worker.fire("notificationclick", { notification: { close() {}, data: { url } } });
+  await tap("/dashboard?club=1&night=2");
+  await tap("https://evil.example/phish");
+  assert.deepEqual(worker.opened, ["https://club.test/dashboard?club=1&night=2", "https://club.test/dashboard"]);
+});
+
+test("tapping a push reuses an open app window", async () => {
+  const navigated = [];
+  const window = { url: "https://club.test/dashboard", focus: async () => {}, navigate: async (url) => navigated.push(url) };
+  const worker = createPushWorker({ windows: [window] });
+  await worker.fire("notificationclick", { notification: { close() {}, data: { url: "/dashboard?night=5" } } });
+  assert.deepEqual(navigated, ["https://club.test/dashboard?night=5"]);
+  assert.equal(worker.opened.length, 0);
+});

@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, index, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Better Auth's identity tables (people who can sign in). Column names follow its core schema;
 // the table names are ours. Clubs, players and memberships live in clubs.ts.
@@ -15,6 +15,8 @@ export const users = pgTable("users", {
   payId: text("pay_id"),
   /** Free text beside it, e.g. "Beem @sam, or cash". */
   payNote: text("pay_note"),
+  /** Which notifications this person wants (results, money, leaderboard, emailMoney, emailWeekly). Missing keys mean on. */
+  notifyPrefs: jsonb("notify_prefs").$type<Record<string, boolean>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -69,4 +71,36 @@ export const userVerifications = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("user_verifications_identifier_idx").on(table.identifier)],
+);
+
+/** A browser or phone that asked for web push. Removed when the push service says it is gone. */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("push_subscriptions_endpoint_idx").on(table.endpoint), index("push_subscriptions_user_id_idx").on(table.userId)],
+);
+
+/** One row per notification sent, so the same one is never sent twice (e.g. one weekly email per club per week). */
+export const notificationLog = pgTable(
+  "notification_log",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    key: text("key").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("notification_log_user_kind_key_idx").on(table.userId, table.kind, table.key)],
 );

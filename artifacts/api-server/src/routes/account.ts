@@ -7,6 +7,9 @@ import { deleteClubData } from "../lib/club-delete";
 import { identity } from "../lib/identity";
 import { getPaymentDetails, setPaymentDetails } from "../lib/night-settlement";
 import { cleanPaymentDetails } from "../lib/settle-up";
+import { getPrefs, pushPublicKey, pushTo, removeSubscription, saveSubscription, setPrefs } from "../lib/notifications";
+import { cleanPrefsChange } from "../lib/notify-content";
+import { emailMode } from "../lib/email";
 
 const router: IRouter = Router();
 
@@ -37,6 +40,54 @@ router.put("/account/payment-details", requireUser, async (req, res): Promise<vo
     return;
   }
   res.json(await setPaymentDetails((res.locals.identityUser as IdentityUser).id, details));
+});
+
+/** Notification settings, whether push works on this server and how many devices have it on. */
+router.get("/account/notifications", requireUser, async (_req, res): Promise<void> => {
+  const { prefs, devices } = await getPrefs((res.locals.identityUser as IdentityUser).id);
+  res.json({ prefs, devices, pushKey: pushPublicKey(), email: emailMode() !== "off" });
+});
+
+router.put("/account/notifications", requireUser, async (req, res): Promise<void> => {
+  const change = cleanPrefsChange(req.body);
+  if ("error" in change) {
+    res.status(400).json({ error: change.error });
+    return;
+  }
+  const userId = (res.locals.identityUser as IdentityUser).id;
+  await setPrefs(userId, change);
+  const { prefs, devices } = await getPrefs(userId);
+  res.json({ prefs, devices, pushKey: pushPublicKey(), email: emailMode() !== "off" });
+});
+
+/** This browser or phone wants push: the PushSubscription's JSON. */
+router.post("/account/push-subscriptions", requireUser, async (req, res): Promise<void> => {
+  if (!pushPublicKey()) {
+    res.status(503).json({ error: "Push notifications aren't set up on this server." });
+    return;
+  }
+  if (!(await saveSubscription((res.locals.identityUser as IdentityUser).id, req.body, req.get("user-agent")))) {
+    res.status(400).json({ error: "That isn't a push subscription this server can use." });
+    return;
+  }
+  res.status(201).json({ saved: true });
+});
+
+router.delete("/account/push-subscriptions", requireUser, async (req, res): Promise<void> => {
+  const endpoint = typeof req.body?.endpoint === "string" ? req.body.endpoint : "";
+  if (endpoint) await removeSubscription((res.locals.identityUser as IdentityUser).id, endpoint);
+  res.json({ removed: true });
+});
+
+/** Sends a test push to every device of the signed-in person. */
+router.post("/account/notifications/test", requireUser, async (_req, res): Promise<void> => {
+  const sent = await pushTo((res.locals.identityUser as IdentityUser).id, {
+    title: "Poker Clubs",
+    body: "Notifications are on. You'll hear about results, money and the standings here.",
+    url: "/dashboard",
+    tag: "test",
+  });
+  res.json({ sent });
 });
 
 /**

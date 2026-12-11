@@ -219,6 +219,10 @@ export type SettleLine = {
 };
 /** How someone is paid: a PayID or account, and a note such as "Beem @sam". Poker Clubs never moves money. */
 export type PaymentDetails = { payId: string | null; payNote: string | null };
+/** Each switch is on unless turned off. Push: results, money, leaderboard. Email: emailMoney, emailWeekly. */
+export type NotifyPrefs = { results: boolean; money: boolean; leaderboard: boolean; emailMoney: boolean; emailWeekly: boolean };
+/** pushKey is null when this server can't send push; email is false when it can't send email. */
+export type NotificationSettings = { prefs: NotifyPrefs; devices: number; pushKey: string | null; email: boolean };
 export type SettleState = "none" | "open" | "partial" | "settled";
 export type NightSettlement = {
   nightId: number;
@@ -346,6 +350,11 @@ export const accountApi = {
   remindToPay: (nightId: number, name: string) => request<{ sent: boolean }>(`/api/clubs/current/nights/${nightId}/remind`, send("POST", { name })),
   paymentDetails: () => request<PaymentDetails>("/api/account/payment-details", { cache: "no-store" }),
   setPaymentDetails: (details: PaymentDetails) => request<PaymentDetails>("/api/account/payment-details", send("PUT", details)),
+  notifications: () => request<NotificationSettings>("/api/account/notifications", { cache: "no-store" }),
+  setNotifications: (change: Partial<NotifyPrefs>) => request<NotificationSettings>("/api/account/notifications", send("PUT", change)),
+  savePushSubscription: (subscription: PushSubscriptionJSON) => request<{ saved: boolean }>("/api/account/push-subscriptions", send("POST", subscription)),
+  removePushSubscription: (endpoint: string) => request<{ removed: boolean }>("/api/account/push-subscriptions", send("DELETE", { endpoint })),
+  testPush: () => request<{ sent: number }>("/api/account/notifications/test", send("POST", {})),
   setNightBank: (nightId: number, name: string | null) => request<NightSettlement>(`/api/clubs/current/nights/${nightId}/bank`, send("PUT", { name })),
   updateNight: (id: number, input: { date: string; players: NightPlayerInput[]; jackpot?: string; notes?: string; bank?: string | null }) =>
     request<{ id: number; date: string; players: number }>(`/api/clubs/current/sessions/${id}`, send("PATCH", input)),

@@ -4,7 +4,7 @@ import { canSettle, hostOf, LedgerPermissionError, samePerson, type LedgerActor 
 import { syncClosedLiveSessions } from "./club-sessions";
 import { canRemindAgain, mineUnsettled, nightState, settleLines, type NightSettlementState, type PaymentDetails, type SettleLine, type SettledMark } from "./settle-up";
 
-type TrackedNight = {
+export type TrackedNight = {
   nightId: number;
   date: string;
   hostName: string;
@@ -39,7 +39,7 @@ export type NightSettlement = {
  * Every recorded night is tracked: live-closed, hand-entered and imported. The bank is the night's own, or
  * the one chosen on the live ledger. A player's net is cash-out minus buy-in plus any adjustment.
  */
-async function loadTrackedNights(clubId: number, onlyNightId?: number): Promise<TrackedNight[]> {
+export async function loadTrackedNights(clubId: number, onlyNightId?: number): Promise<TrackedNight[]> {
   await syncClosedLiveSessions(clubId);
   const nights = await db
     .select({
