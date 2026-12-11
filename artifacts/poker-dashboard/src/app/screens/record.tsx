@@ -13,13 +13,14 @@ import {
   type LiveActivityEntry,
   type LiveActivitySnapshot,
 } from "@workspace/api-client-react";
-import { BookOpen, ChevronRight, Coins, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Trophy, UserPlus, Users } from "lucide-react";
+import { BookOpen, ChevronRight, Coins, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Trophy, UserPlus, Users, X } from "lucide-react";
 import { accountApi, type BalanceChoice } from "@/lib/account-api";
 import { clubToday } from "@/lib/club-format";
+import { matchName } from "@/lib/regulars";
 import { useClub } from "../data";
 import { dayLabel, errorText, firstName, money, nameKey, plural, round2, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, ErrorLine, FaceStack, FooterBar, MenuRow, MoneyInput, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useBusy, useConfirm, useToast } from "../ui";
+import { Avatar, Card, ErrorLine, FaceStack, FooterBar, MenuRow, MoneyInput, NameSearch, PickGrid, SEARCH_FROM, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, shortName, useBusy, useConfirm, useToast } from "../ui";
 import { loadTourney, saveTourney, type LocalTourney } from "./tourney";
 
 export const LIVE_ROLE_KEY = ["live-session-role"];
@@ -171,7 +172,7 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
   const toast = useToast();
   const { busy, error, run } = useBusy();
   const [date, setDate] = useState(() => clubToday());
-  const [buyIn, setBuyIn] = useState(20);
+  const [buyIn, setBuyIn] = useState(10);
   const [customBuyIn, setCustomBuyIn] = useState("");
   const [title, setTitle] = useState("");
   const [bounty, setBounty] = useState(0);
@@ -180,7 +181,7 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
   const [picked, setPicked] = useState<string[]>(() => (club.me ? [club.me] : []));
   const [extra, setExtra] = useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
-  const roster = useMemo(() => [...club.roster, ...extra.filter((x) => !club.roster.some((r) => samePerson(r, x)))], [club.roster, extra]);
+  const roster = useMemo(() => [...extra.filter((x) => !club.roster.some((r) => samePerson(r, x))), ...club.rosterByPlay], [club.roster, club.rosterByPlay, extra]);
   const amount = customBuyIn ? Number(customBuyIn) : buyIn;
   const tournament = kind === "tournament";
 
@@ -237,7 +238,7 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
             {BUY_INS.map((value) => (
               <button key={value} type="button" className="chip" aria-pressed={!customBuyIn && buyIn === value} onClick={() => { setBuyIn(value); setCustomBuyIn(""); }}>{money(value)}</button>
             ))}
-            <input aria-label="Other buy-in" inputMode="decimal" className="field h-9 w-24 flex-none rounded-full px-3 py-0 text-sm" placeholder="Other" value={customBuyIn} onChange={(e) => setCustomBuyIn(e.target.value.replace(/[^0-9.]/g, ""))} />
+            <input aria-label="Custom buy-in" data-testid="input-custom-buyin" inputMode="decimal" className="field h-9 w-28 flex-none rounded-full border-dashed px-3 py-0 text-sm" placeholder="Custom $" value={customBuyIn} onChange={(e) => setCustomBuyIn(e.target.value.replace(/[^0-9.]/g, ""))} />
           </div>
           <div className="flex min-h-[56px] items-center justify-between border-t border-white/5">
             <label className="lbl" htmlFor="g-date">Date</label>
@@ -259,28 +260,42 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
           <span className="lbl">Who's playing</span>
           <span className="text-[13px] font-semibold text-lime">{picked.length} seated</span>
         </div>
-        <div className="grid grid-cols-4 gap-2" data-testid="grid-seat">
-          {roster.map((name) => {
-            const on = picked.some((x) => samePerson(x, name));
-            return (
-              <button
-                key={nameKey(name)}
-                type="button"
-                aria-pressed={on}
-                data-testid={`seat-${name}`}
-                onClick={() => toggle(name)}
-                className="relative flex flex-col items-center gap-1.5 rounded-2xl border px-0.5 pb-2.5 pt-3"
-                style={{ background: on ? "rgba(200,245,96,0.08)" : "#12141B", borderColor: on ? "rgba(200,245,96,0.5)" : "rgba(255,255,255,0.05)" }}
-              >
-                <Avatar name={name} size={44} dim={!on} />
-                <span className={`max-w-full truncate px-1 text-xs font-semibold ${on ? "" : "text-muted-foreground"}`}>{firstName(name)}</span>
+        {roster.length > SEARCH_FROM && picked.length > 0 && (
+          <div className="scroll-x -mx-4 mb-3 flex gap-1.5 px-4" data-testid="strip-seated">
+            {picked.map((name) => (
+              <button key={nameKey(name)} type="button" onClick={() => toggle(name)} aria-label={`Remove ${name}`} className="flex flex-none items-center gap-1.5 rounded-full bg-lime/12 py-1 pl-1 pr-2.5 text-xs font-semibold text-lime">
+                <Avatar name={name} size={22} />{shortName(name, roster)}<X className="h-3.5 w-3.5" />
               </button>
-            );
-          })}
-          <button type="button" onClick={() => setAddOpen(true)} data-testid="button-add-new-player" className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-lime/40 text-lime">
-            <UserPlus className="h-6 w-6" />
-            <span className="text-xs font-semibold">New</span>
-          </button>
+            ))}
+          </div>
+        )}
+        <div data-testid="grid-seat">
+          <PickGrid
+            names={roster}
+            onPick={toggle}
+            selected={(name) => picked.some((x) => samePerson(x, name))}
+            testPrefix="seat"
+            searchPlaceholder={`Find a player (${roster.length} in the club)`}
+            emptyLine={(query) => (
+              <button
+                type="button"
+                className="btn btn-s"
+                onClick={() => {
+                  const name = query.replace(/\s+/g, " ");
+                  setExtra((x) => [...x, name]);
+                  setPicked((x) => [...x, name]);
+                }}
+              >
+                <UserPlus className="h-5 w-5" />Add "{query}" as someone new
+              </button>
+            )}
+            extra={
+              <button type="button" onClick={() => setAddOpen(true)} data-testid="button-add-new-player" className="flex min-h-[86px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-lime/40 text-lime">
+                <UserPlus className="h-6 w-6" />
+                <span className="text-xs font-semibold">New</span>
+              </button>
+            }
+          />
         </div>
         <ErrorLine text={error} />
       </div>
@@ -303,8 +318,15 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
   );
 }
 
+/**
+ * Adding someone: one box that searches the club as you type (whoever played lately first) and
+ * adds a new name when nobody matches. Built for clubs of 70: three letters and a tap.
+ */
 export function AddNameSheet({ open, onClose, onAdd, title, suggestions = [], line }: { open: boolean; onClose: () => void; onAdd: (name: string) => void; title: string; suggestions?: string[]; line?: string }) {
   const [name, setName] = useState("");
+  const typed = name.trim().replace(/\s+/g, " ");
+  const matches = typed ? suggestions.filter((s) => matchName(s, typed)).slice(0, 24) : suggestions.slice(0, 12);
+  const exact = typed ? suggestions.find((s) => samePerson(s, typed)) : undefined;
   const add = (value: string) => {
     const clean = value.trim().replace(/\s+/g, " ");
     if (!clean) return;
@@ -313,23 +335,27 @@ export function AddNameSheet({ open, onClose, onAdd, title, suggestions = [], li
   };
   return (
     <Sheet open={open} onClose={onClose} title={title} line={line} testId="sheet-add-player">
-      {suggestions.length > 0 && (
-        <>
-          <p className="lbl mb-2.5 mt-4">From the club</p>
-          <div className="grid grid-cols-4 gap-2">
-            {suggestions.slice(0, 16).map((s) => (
-              <button key={s} type="button" onClick={() => add(s)} className="flex flex-col items-center gap-1.5 rounded-2xl bg-[#1B1E27] px-0.5 py-2.5">
-                <Avatar name={s} size={40} />
-                <span className="max-w-full truncate px-1 text-xs font-semibold">{firstName(s)}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      <form onSubmit={(event) => { event.preventDefault(); add(name); }}>
-        <label className="flabel mt-4" htmlFor="new-name">{suggestions.length ? "Someone new" : "Name"}</label>
-        <input id="new-name" data-testid="input-new-player" className="field" value={name} maxLength={40} autoComplete="off" onChange={(e) => setName(e.target.value)} placeholder="First and last name" />
-        <button type="submit" className="btn btn-p mt-4" data-testid="button-add-player" disabled={!name.trim()}>Add {name.trim() ? firstName(name.trim()) : "player"}</button>
+      <form onSubmit={(event) => { event.preventDefault(); add(exact ?? typed); }}>
+        <label className="flabel mt-4" htmlFor="new-name">{suggestions.length ? "Search the club, or type a new name" : "Name"}</label>
+        <input id="new-name" data-testid="input-new-player" className="field" value={name} maxLength={40} autoComplete="off" autoFocus={suggestions.length > 0} onChange={(e) => setName(e.target.value)} placeholder={suggestions.length ? "Start typing a name" : "First and last name"} />
+        {suggestions.length > 0 && (
+          <>
+            <p className="lbl mb-2.5 mt-4">{typed ? (matches.length ? "In the club" : "Nobody in the club by that name") : "Played lately"}</p>
+            {matches.length > 0 && (
+              <div className="grid max-h-[42vh] grid-cols-4 gap-2 overflow-y-auto">
+                {matches.map((s) => (
+                  <button key={s} type="button" data-testid={`suggest-${s}`} onClick={() => add(s)} className="flex flex-col items-center gap-1.5 rounded-2xl bg-[#1B1E27] px-0.5 py-2.5">
+                    <Avatar name={s} size={40} />
+                    <span className="max-w-full truncate px-1 text-xs font-semibold">{shortName(s, suggestions)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        <button type="submit" className={`btn mt-4 ${exact || !suggestions.length ? "btn-p" : "btn-s"}`} data-testid="button-add-player" disabled={!typed}>
+          {exact ? `Add ${exact}` : typed ? (suggestions.length ? `Add "${typed}" as someone new` : `Add ${firstName(typed)}`) : suggestions.length ? "Tap a face, or type a new name" : "Add player"}
+        </button>
       </form>
     </Sheet>
   );
@@ -360,6 +386,7 @@ export function LiveScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
+  const [find, setFind] = useState("");
   const snapshot = live.snapshot;
   const seats = useMemo(() => seatsOf(snapshot), [snapshot]);
   const canManage = live.role?.canManage === true;
@@ -367,7 +394,7 @@ export function LiveScreen() {
   const open = snapshot?.sessionStatus === "open";
   const buyIn = useMemo(() => {
     const first = snapshot?.entries.find((e) => e.action === "buy_in");
-    return first?.amount ?? 20;
+    return first?.amount ?? 10;
   }, [snapshot]);
 
   if (live.loading) return <><SubHeader title="Live game" /><Spinner /></>;
@@ -422,8 +449,9 @@ export function LiveScreen() {
             <span className="text-[11px] font-bold tracking-[0.14em] text-[#B7C2A0]">ON THE TABLE</span>
             <span data-testid="text-live-total" className="disp num text-[34px] font-bold leading-tight">{money(totals.buyIns - totals.cashOuts > 0 ? totals.buyIns - totals.cashOuts : 0)}</span>
             <span className="text-xs text-[#B7C2A0]">{money(totals.buyIns)} in · {dayLabel(snapshot.sessionDate)}</span>
+            {seats.length > 10 && <span className="mt-1 text-xs font-semibold text-[#B7C2A0]">{seats.filter((x) => x.cashOuts === 0).length} playing · {seats.filter((x) => x.cashOuts > 0).length} out</span>}
           </div>
-          {seats.map((seat, index) => (
+          {seats.length <= 10 && seats.map((seat, index) => (
             <button key={seat.name} type="button" onClick={() => canManage && setPlayer(seat.name)} className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center" style={seatPos(index, seats.length)}>
               <Avatar name={seat.name} size={38} dim={seat.cashOuts > 0} ring={seat.cashOuts > 0 ? undefined : "#C8F560"} />
               <span className="mt-1 rounded-full bg-black/50 px-1.5 text-[10px] font-semibold">{firstName(seat.name)}</span>
@@ -435,8 +463,16 @@ export function LiveScreen() {
           <p className="mt-2 rounded-2xl bg-white/[0.04] px-4 py-3 text-center text-sm text-muted-foreground">{host ? `${host} is hosting.` : "Someone else is hosting."} You're watching live.</p>
         )}
 
+        {canManage && (
+          <p className="mt-3 px-1 text-[13px] leading-5 text-muted-foreground" data-testid="text-live-hint">
+            <span className="font-semibold text-foreground">+{money(buyIn)}</span> adds a rebuy. <span className="font-semibold text-foreground">Custom</span> is for any other buy-in, or to cash someone out.
+          </p>
+        )}
+        {seats.length > SEARCH_FROM && (
+          <div className="mt-3"><NameSearch value={find} onChange={setFind} placeholder={`Find a player (${seats.length} at the table)`} testId="input-find-live" /></div>
+        )}
         <div className="mt-3 grid gap-2" data-testid="list-live-players">
-          {seats.map((seat) => (
+          {seats.filter((seat) => matchName(seat.name, find)).map((seat) => (
             <div key={seat.name} className="card flex items-center gap-3 rounded-[18px] py-2.5 pl-3 pr-2.5">
               <button type="button" disabled={!canManage} onClick={() => setPlayer(seat.name)} className="flex min-w-0 flex-1 items-center gap-3 text-left" data-testid={`live-player-${seat.name}`}>
                 <Avatar name={seat.name} size={38} dim={seat.cashOuts > 0} />
@@ -450,7 +486,10 @@ export function LiveScreen() {
               {seat.cashOuts > 0 ? (
                 <span className={`disp num px-2 font-bold ${seat.cashOuts - seat.buyIns >= 0 ? "text-lime" : "text-coral"}`}>{money(seat.cashOuts - seat.buyIns, true)}</span>
               ) : canManage ? (
-                <button type="button" disabled={busy} onClick={() => void log(seat.name, "buy_in", buyIn)} data-testid={`rebuy-${seat.name}`} className="h-11 rounded-[13px] bg-[#1E212B] px-3.5 text-sm font-bold">+{money(buyIn)}</button>
+                <span className="flex flex-none gap-1.5">
+                  <button type="button" disabled={busy} onClick={() => void log(seat.name, "buy_in", buyIn)} data-testid={`rebuy-${seat.name}`} aria-label={`Rebuy ${money(buyIn)} for ${seat.name}`} className="h-11 rounded-[13px] bg-lime/12 px-3.5 text-sm font-bold text-lime">+{money(buyIn)}</button>
+                  <button type="button" disabled={busy} onClick={() => setPlayer(seat.name)} data-testid={`custom-${seat.name}`} aria-label={`Custom amount or cash out for ${seat.name}`} className="h-11 rounded-[13px] bg-[#1E212B] px-3 text-sm font-bold">Custom</button>
+                </span>
               ) : null}
             </div>
           ))}
@@ -485,7 +524,7 @@ export function LiveScreen() {
         onClose={() => setAddOpen(false)}
         title="Add a player"
         line={`They buy in for ${money(buyIn)}.`}
-        suggestions={club.roster.filter((name) => !seats.some((s) => samePerson(s.name, name)))}
+        suggestions={club.rosterByPlay.filter((name) => !seats.some((s) => samePerson(s.name, name)))}
         onAdd={(name) => { setAddOpen(false); void log(name, "buy_in", buyIn); }}
       />
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Game options" line={`${host ? `Hosted by ${host}` : "Live"} · ${dayLabel(snapshot.sessionDate)}`} testId="sheet-live-menu">
@@ -541,7 +580,8 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
     });
   return (
     <Sheet open onClose={onClose} title={name} avatar={name} line={seat ? `In ${money(seat.buyIns)}${seat.cashOuts ? ` · out ${money(seat.cashOuts)}` : " · playing"}` : ""} testId="sheet-player">
-      <MoneyInput id="player-amount" label="Amount" value={amount} onChange={setAmount} big testId="input-amount" autoFocus />
+      <MoneyInput id="player-amount" label="Any amount" value={amount} onChange={setAmount} big testId="input-amount" autoFocus />
+      <p className="mt-1.5 text-xs text-muted-foreground">Type the amount, then choose: cash out with it, or add it as a buy-in.</p>
       <div className="mt-2.5 flex gap-2">
         {[defaultBuyIn, defaultBuyIn * 2, ...(seat ? [round2(seat.buyIns)] : [])].filter((v, i, a) => v > 0 && a.indexOf(v) === i).map((v) => (
           <button key={v} type="button" className="chip flex-1" onClick={() => setAmount(String(v))}>{money(v)}</button>
@@ -549,8 +589,8 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
       </div>
       <ErrorLine text={error} />
       <div className="mt-4 grid gap-2.5">
-        <button type="button" className="btn btn-p" data-testid="button-cash-out" disabled={busy} onClick={() => void act("cash_out")}>Cash out</button>
-        <button type="button" className="btn btn-s" data-testid="button-add-buyin" disabled={busy} onClick={() => void act("buy_in")}>Add buy-in</button>
+        <button type="button" className="btn btn-p" data-testid="button-cash-out" disabled={busy} onClick={() => void act("cash_out")}>Cash out{value > 0 ? ` with ${money(value)}` : ""}</button>
+        <button type="button" className="btn btn-s" data-testid="button-add-buyin" disabled={busy} onClick={() => void act("buy_in")}>Add {value > 0 ? money(value) : "a"} buy-in</button>
         {last && (
           <button
             type="button"
@@ -575,14 +615,7 @@ function BankSheet({ open, onClose, names, current, onPick }: { open: boolean; o
   const pick = (name: string | null) => onPick(name).then(onClose).catch((e) => setError(errorText(e)));
   return (
     <Sheet open={open} onClose={onClose} title="Who's holding the cash?" line="After the game, everyone settles with the bank." testId="sheet-bank">
-      <div className="mt-4 grid grid-cols-4 gap-2">
-        {names.map((name) => (
-          <button key={name} type="button" onClick={() => void pick(name)} className="flex flex-col items-center gap-1.5 rounded-2xl border p-2.5" style={{ background: samePerson(name, current) ? "rgba(200,245,96,0.1)" : "#1B1E27", borderColor: samePerson(name, current) ? "#C8F560" : "transparent" }}>
-            <Avatar name={name} size={40} />
-            <span className="text-xs font-semibold">{firstName(name)}</span>
-          </button>
-        ))}
-      </div>
+      <div className="mt-4"><PickGrid names={names} onPick={(name) => void pick(name)} selected={(name) => samePerson(name, current)} /></div>
       <ErrorLine text={error} />
       <button type="button" className="btn btn-s mt-4" onClick={() => void pick(null)}>No bank</button>
     </Sheet>

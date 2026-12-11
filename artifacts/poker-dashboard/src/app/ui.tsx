@@ -2,10 +2,11 @@
 // bottom sheets instead of dialogs, and one primary action per screen.
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronLeft, ChevronRight, CircleDot, Layers, LoaderCircle, Plus, Trophy, type LucideIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleDot, Layers, LoaderCircle, Plus, Search, Trophy, X, type LucideIcon } from "lucide-react";
 import { AvatarArt, isPresetId } from "@/components/avatar-art";
 import { avatarImageUrl, avatarKey, type MemberAvatar } from "@/lib/avatars";
-import { errorText, initials, nameHue } from "./format";
+import { errorText, firstName, initials, nameHue, samePerson } from "./format";
+import { matchName } from "@/lib/regulars";
 import { isTab, useNav, type Tab } from "./nav";
 
 // ------------------------------------------------------------------ avatars
@@ -196,6 +197,19 @@ export function TabHeader({ title, club, right }: { title: string; club: string;
       </div>
       {right}
     </header>
+  );
+}
+
+/** The Poker Clubs mark: a lime chip with a spade on the face. Flat colours, so many can share a page. */
+export function LogoMark({ size = 44, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" width={size} height={size} className={`flex-none ${className}`} role="img" aria-label="Poker Clubs">
+      <circle cx="32" cy="32" r="31" fill="#C8F560" />
+      <circle cx="32" cy="32" r="27.5" fill="none" stroke="#14161C" strokeWidth="5" strokeDasharray="8.6 5.8" transform="rotate(-12 32 32)" />
+      <circle cx="32" cy="32" r="21" fill="#14161C" />
+      <circle cx="32" cy="32" r="18.5" fill="none" stroke="#C8F560" strokeOpacity="0.35" strokeWidth="1" strokeDasharray="2 2.6" />
+      <path d="M32 18.5c-4.2 5.6-10.2 9-10.2 14.6 0 3.8 3 6.2 6.4 6.2 1.7 0 2.9-.75 3.5-1.65-.15 3.4-1.05 5.25-3.5 6.75h7.6c-2.45-1.5-3.35-3.35-3.5-6.75.6.9 1.8 1.65 3.5 1.65 3.4 0 6.4-2.4 6.4-6.2 0-5.6-6-9-10.2-14.6z" fill="#C8F560" />
+    </svg>
   );
 }
 
@@ -399,4 +413,104 @@ export function useBusy() {
     }
   }, []);
   return useMemo(() => ({ busy, error, setError, run }), [busy, error, run]);
+}
+
+// ------------------------------------------------------------------ picking players
+
+/** Above this many names a picker gets a search box. */
+export const SEARCH_FROM = 12;
+
+export function NameSearch({ value, onChange, onEnter, placeholder = "Find a player", testId = "input-find-player", autoFocus = false }: {
+  value: string;
+  onChange: (next: string) => void;
+  onEnter?: () => void;
+  placeholder?: string;
+  testId?: string;
+  autoFocus?: boolean;
+}) {
+  return (
+    <label className="relative block">
+      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C6270]" />
+      <input
+        className="field !pl-10 !pr-10"
+        data-testid={testId}
+        value={value}
+        autoFocus={autoFocus}
+        autoComplete="off"
+        enterKeyHint="done"
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && onEnter) { e.preventDefault(); onEnter(); } }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+      />
+      {value && (
+        <button type="button" aria-label="Clear search" onClick={() => onChange("")} className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground">
+          <X className="h-4 w-4" />
+        </button>
+      )}
+    </label>
+  );
+}
+
+/**
+ * A grid of faces to tap, with a search box once there are more than SEARCH_FROM names. Enter
+ * picks the only match, so a host can type three letters and go.
+ */
+export function PickGrid({ names, onPick, selected, testPrefix, extra, searchPlaceholder, emptyLine }: {
+  names: string[];
+  onPick: (name: string) => void;
+  selected?: (name: string) => boolean;
+  testPrefix?: string;
+  extra?: ReactNode;
+  searchPlaceholder?: string;
+  emptyLine?: (query: string) => ReactNode;
+}) {
+  const [query, setQuery] = useState("");
+  const shown = query.trim() ? names.filter((name) => matchName(name, query)) : names;
+  const searchable = names.length > SEARCH_FROM;
+  const anyOn = !!selected && names.some(selected);
+  return (
+    <div className="grid gap-3">
+      {searchable && (
+        <NameSearch
+          value={query}
+          onChange={setQuery}
+          placeholder={searchPlaceholder}
+          onEnter={() => { if (shown.length === 1) { onPick(shown[0]); setQuery(""); } }}
+        />
+      )}
+      {shown.length === 0 && query.trim() ? (
+        emptyLine ? emptyLine(query.trim()) : <p className="px-1 text-sm text-muted-foreground">Nobody matches "{query.trim()}".</p>
+      ) : null}
+      <div className="grid grid-cols-4 gap-2">
+        {shown.map((name) => {
+          const on = selected?.(name) ?? false;
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={selected ? on : undefined}
+              data-testid={testPrefix ? `${testPrefix}-${name}` : undefined}
+              onClick={() => { onPick(name); if (searchable && query) setQuery(""); }}
+              className="relative flex flex-col items-center gap-1.5 rounded-2xl border px-0.5 pb-2.5 pt-3"
+              style={{ background: on ? "rgba(200,245,96,0.1)" : "#1B1E27", borderColor: on ? "rgba(200,245,96,0.6)" : "transparent" }}
+            >
+              <Avatar name={name} size={42} dim={anyOn && !on} />
+              <span className={`max-w-full truncate px-1 text-xs font-semibold ${anyOn && !on ? "text-muted-foreground" : ""}`}>{shortName(name, names)}</span>
+            </button>
+          );
+        })}
+        {extra}
+      </div>
+    </div>
+  );
+}
+
+/** First name, or first name and last initial when two people share a first name. */
+export function shortName(name: string, among: ReadonlyArray<string>): string {
+  const first = firstName(name);
+  const clash = among.some((other) => !samePerson(other, name) && firstName(other).toLowerCase() === first.toLowerCase());
+  if (!clash) return first;
+  const last = name.trim().split(/\s+/).slice(1).pop();
+  return last ? `${first} ${last[0].toUpperCase()}.` : first;
 }

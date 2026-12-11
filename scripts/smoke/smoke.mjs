@@ -897,7 +897,9 @@ await check("signing in lands on Standings with the tab bar on screen", async ()
 });
 
 await check("Standings has a podium, a ranked list, months and club points", async () => {
-  // Club points are monthly, so the toggle is on a month.
+  // All time is the default; club points are monthly, so the toggle is on a month.
+  await visible('[data-testid="podium"]');
+  await tap('[data-testid^="period-"]:not([data-testid="period-ALL"])');
   await tap('[data-testid="seg-points"]');
   await visible('[data-testid="list-standings"]');
   await tap('[data-testid="seg-money"]');
@@ -935,6 +937,11 @@ await check("the leaderboard sorts by games, wins, average and return", async ()
   await tap('[data-testid="period-ALL"]');
   for (const sort of ["games", "wins", "avg", "roi", "net"]) {
     await tap(`[data-testid="sort-${sort}"]`);
+    if (sort === "avg" || sort === "roi") {
+      // Average and return rank regulars only, so a small test club may have nobody there yet.
+      await visible('[data-testid="text-regulars-note"]');
+      continue;
+    }
     expect((await count('[data-testid^="standing-"]')) >= 4, `sorting by ${sort} lost rows`);
   }
 });
@@ -1123,7 +1130,8 @@ await check("a live tournament with top-ups and knockouts saves its prizes", asy
   await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-t"]').length === 2, { timeout: 15000 });
   const dash = await (await api("/api/poker/dashboard", { jar: browseJar })).json();
   const saved = dash.tournaments.find((t) => t.title !== "Browse Freezeout");
-  expect(saved && saved.totalCollected === 90, `expected 4 x $20 + one $10 top-up, got ${saved?.totalCollected}`);
+  // New games default to a $10 buy-in.
+  expect(saved && saved.totalCollected === 50, `expected 4 x $10 + one $10 top-up, got ${saved?.totalCollected}`);
   const ann = saved.results.find((r) => r.player === "Ann");
   expect(ann.finishPlace === 1 && ann.topUp === true && ann.knockouts === 3, `Ann's result: ${JSON.stringify(ann)}`);
 });
