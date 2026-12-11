@@ -2,7 +2,7 @@
 // what you owe or are owed on top. Tapping anyone opens their profile.
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowUpRight, BookOpen, ChevronRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, BarChart3, BookOpen, ChevronRight } from "lucide-react";
 import { accountApi } from "@/lib/account-api";
 import { buildPointsLeaderboard, type PointsRow } from "@/lib/points";
 import { SETTLE_KEY, standingsFor, useClub, type Standing } from "../data";
@@ -10,6 +10,8 @@ import { dayLabel, firstName, money, monthChip, monthTitle, nameKey, netTone, or
 import { useNav } from "../nav";
 import { Avatar, Card, ChipRow, Empty, SectionTitle, Seg, TabHeader } from "../ui";
 import { LiveBanner } from "./record";
+import { ClubBuzz } from "@/components/club-buzz";
+import { NextGameCard } from "./schedule";
 
 type Mode = "money" | "points";
 
@@ -48,7 +50,9 @@ export function StandingsScreen() {
       />
       <div className="px-4">
         {club.live.open && <LiveBanner />}
+        <NextGameCard />
         <SettleCards />
+        <ClubBuzz />
         {club.games.length === 0 ? (
           <div className="mt-4">
             <Empty
@@ -111,6 +115,14 @@ export function StandingsScreen() {
                 })}
               </Card>
             )}
+            <button type="button" onClick={() => nav.push({ name: "insights" })} data-testid="link-insights" className="card mt-4 flex w-full items-center gap-3 p-4 text-left">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet/15 text-violet"><BarChart3 className="h-5 w-5" /></span>
+              <span className="flex-1">
+                <span className="block text-[15px] font-bold">Insights</span>
+                <span className="block text-xs text-muted-foreground">Records, streaks, trends and head to head</span>
+              </span>
+              <ChevronRight className="h-5 w-5 text-[#5C6270]" />
+            </button>
             <button type="button" onClick={() => nav.push({ name: "rules" })} data-testid="link-rules" className="mt-4 flex w-full items-center justify-center gap-2 py-3 text-sm font-semibold text-muted-foreground">
               <BookOpen className="h-4 w-4" />How points work and club rules
             </button>

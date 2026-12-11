@@ -13,7 +13,7 @@ import {
   type LiveActivityEntry,
   type LiveActivitySnapshot,
 } from "@workspace/api-client-react";
-import { BookOpen, ChevronRight, Coins, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Trophy, UserPlus, Users } from "lucide-react";
+import { BookOpen, CalendarPlus, ChevronRight, CircleDollarSign, Coins, Repeat2, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Trophy, UserPlus, Users } from "lucide-react";
 import { accountApi, type BalanceChoice } from "@/lib/account-api";
 import { clubToday } from "@/lib/club-format";
 import { useClub } from "../data";
@@ -21,6 +21,7 @@ import { dayLabel, errorText, firstName, money, nameKey, plural, round2, samePer
 import { useNav } from "../nav";
 import { Avatar, Card, ErrorLine, FaceStack, FooterBar, MenuRow, MoneyInput, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useBusy, useConfirm, useToast } from "../ui";
 import { loadTourney, saveTourney, type LocalTourney } from "./tourney";
+import { ChipCountSheet } from "./chips";
 
 export const LIVE_ROLE_KEY = ["live-session-role"];
 const BUY_INS = [5, 10, 20, 25, 50, 100];
@@ -105,6 +106,16 @@ export function RecordScreen() {
       show: club.isAdmin,
     },
     {
+      id: "history",
+      title: "Past games, any format",
+      body: "Bring in old results from a spreadsheet, notes, a group chat or a photo. AI reads it, you check it.",
+      icon: FileText,
+      tint: "rgba(155,140,255,0.14)",
+      color: "#9B8CFF",
+      go: () => nav.push({ name: "data" }),
+      show: club.isAdmin,
+    },
+    {
       id: "finished",
       title: "A finished tournament",
       body: "Enter places, knockouts and top-ups after the fact.",
@@ -148,6 +159,8 @@ export function RecordScreen() {
         </div>
         <SectionTitle>Club</SectionTitle>
         <Card className="overflow-hidden py-1">
+          {club.isAdmin && <MenuRow icon={CalendarPlus} label="Schedule the next game" hint="RSVPs" tint="rgba(200,245,96,0.12)" color="#C8F560" onClick={() => nav.push({ name: "schedule" })} testId="link-schedule" />}
+          <MenuRow icon={CircleDollarSign} label="Chip counter" hint="Stacks and values" tint="rgba(140,194,255,0.14)" color="#8CC2FF" onClick={() => nav.push({ name: "chips" })} testId="link-chips" />
           <MenuRow icon={Gem} label="Bad beat jackpot" hint={jackpot.data ? money(jackpot.data.total) : ""} tint="rgba(255,197,96,0.14)" color="#FFC560" onClick={() => nav.push({ name: "jackpot" })} testId="link-jackpot" />
           <MenuRow icon={BookOpen} label="Club rules and points" onClick={() => nav.push({ name: "rules" })} />
         </Card>
@@ -184,12 +197,34 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
   const amount = customBuyIn ? Number(customBuyIn) : buyIn;
   const tournament = kind === "tournament";
 
+  // Run it back: the same players (and stakes) as the last game of this kind.
+  const lastSetupKey = `pc-last-setup-${club.settings.slug}-${kind}`;
+  const lastGame = club.games.find((g) => g.kind === kind);
+  const runItBack = () => {
+    if (!lastGame) return;
+    setPicked(lastGame.players.map((p) => p.name));
+    let saved: { buyIn?: number; bounty?: number; topUp?: number; title?: string } = {};
+    try { saved = JSON.parse(localStorage.getItem(lastSetupKey) ?? "{}"); } catch { saved = {}; }
+    const fromGame = tournament ? lastGame.event?.buyIn : Math.min(...lastGame.players.map((p) => p.buyIn).filter((v) => v > 0));
+    const stake = saved.buyIn ?? (Number.isFinite(fromGame) ? fromGame : undefined);
+    if (stake && stake > 0) {
+      if (BUY_INS.includes(stake)) { setBuyIn(stake); setCustomBuyIn(""); } else setCustomBuyIn(String(stake));
+    }
+    if (tournament) {
+      setBounty(saved.bounty ?? lastGame.event?.bounty ?? 0);
+      setTopUp(saved.topUp ?? lastGame.event?.topUp ?? 0);
+      setTitle(saved.title ?? lastGame.event?.title ?? "");
+    }
+    toast(`Same ${lastGame.players.length} players as ${dayLabel(lastGame.date)}`);
+  };
+
   const toggle = (name: string) => setPicked((current) => (current.some((x) => samePerson(x, name)) ? current.filter((x) => !samePerson(x, name)) : [...current, name]));
 
   const start = () =>
     run(async () => {
       if (!(amount > 0)) throw new Error("Choose a buy-in.");
       if (picked.length < 2) throw new Error("Pick at least two players.");
+      localStorage.setItem(lastSetupKey, JSON.stringify({ buyIn: round2(amount), bounty, topUp, title: title.trim() }));
       if (tournament) {
         const shares = SPLITS.find((s) => s.id === split)?.shares ?? SPLITS[0].shares;
         if (bounty > amount) throw new Error("The bounty can't be more than the buy-in.");
@@ -255,6 +290,16 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
           )}
         </Card>
 
+        {lastGame && (
+          <button type="button" onClick={runItBack} data-testid="button-run-it-back" className="card mt-3 flex w-full items-center gap-3 p-3.5 text-left">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lime/10 text-lime"><Repeat2 className="h-5 w-5" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold">Run it back</span>
+              <span className="block truncate text-xs text-muted-foreground">Same {lastGame.players.length} players and stakes as {dayLabel(lastGame.date)}</span>
+            </span>
+            <FaceStack names={lastGame.players.map((p) => p.name)} size={22} max={4} />
+          </button>
+        )}
         <div className="flex items-baseline justify-between px-1 pb-2.5 pt-6">
           <span className="lbl">Who's playing</span>
           <span className="text-[13px] font-semibold text-lime">{picked.length} seated</span>
@@ -530,6 +575,7 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
   const toast = useToast();
   const { busy, error, run } = useBusy();
   const [amount, setAmount] = useState("");
+  const [counting, setCounting] = useState(false);
   const value = Number(amount);
   const last = seat?.entries[seat.entries.length - 1];
   const act = (action: "buy_in" | "cash_out") =>
@@ -539,6 +585,7 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
       toast(`${firstName(name)} ${action === "buy_in" ? "bought in" : "cashed out"} ${money(value)}`);
       onClose();
     });
+  if (counting) return <ChipCountSheet open name={name} onClose={() => setCounting(false)} onUse={(total) => { setAmount(String(total)); setCounting(false); }} />;
   return (
     <Sheet open onClose={onClose} title={name} avatar={name} line={seat ? `In ${money(seat.buyIns)}${seat.cashOuts ? ` · out ${money(seat.cashOuts)}` : " · playing"}` : ""} testId="sheet-player">
       <MoneyInput id="player-amount" label="Amount" value={amount} onChange={setAmount} big testId="input-amount" autoFocus />
@@ -546,6 +593,7 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
         {[defaultBuyIn, defaultBuyIn * 2, ...(seat ? [round2(seat.buyIns)] : [])].filter((v, i, a) => v > 0 && a.indexOf(v) === i).map((v) => (
           <button key={v} type="button" className="chip flex-1" onClick={() => setAmount(String(v))}>{money(v)}</button>
         ))}
+        <button type="button" className="chip flex-1" onClick={() => setCounting(true)} data-testid="button-count-chips">Count chips</button>
       </div>
       <ErrorLine text={error} />
       <div className="mt-4 grid gap-2.5">

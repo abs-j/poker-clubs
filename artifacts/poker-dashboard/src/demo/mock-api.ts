@@ -152,6 +152,7 @@ export function installDemoApi() {
     if (path === "/api/clubs/current/game-tools") return json({ admin: false, canReopen: false, reopenSessionNumber: null, nights: [] });
     if (path === "/api/clubs/current/jackpot") return json({ total: 0, nights: 0, payouts: [], deposits: [], nightEntries: [] });
     if (path === "/api/clubs/current/invite") return json({ invites: [] });
+    if (path === "/api/clubs/current/schedule" && method === "GET") return json({ games: [] });
     if (path === "/api/clubs/current/members") {
       return json({
         members: DEMO_PLAYERS.map((player, index) => ({

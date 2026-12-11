@@ -7,13 +7,17 @@ import { BankError, changeNightBank, changeSettled, getNightSettlement, loadNigh
 import { recordAdminAction } from "../lib/admin-audit";
 import { commitTournamentImport, deleteTournament, getTournament, listTournaments, loadTournamentInputs, previewTournamentImport, recordTournament, updateTournament } from "../lib/club-tournaments";
 import { parseTournamentImport } from "../lib/tournament-import";
-import Anthropic from "@anthropic-ai/sdk";
-import { NotesImageError, readNightFromImage, validateNotesImage } from "../lib/notes-image";
+import { validateNotesImage } from "../lib/notes-image";
+import { takeAiCall } from "../lib/ai-client";
+import { BUZZ_TONES, clubBuzz } from "../lib/club-buzz";
+import { checkNightsForCommit, MAX_INSTRUCTIONS_CHARS, smartImport } from "../lib/ai-import";
+import { db, players } from "@workspace/db";
+import { eq } from "drizzle-orm";
 import { buildTournamentEvent, validateTournament } from "../lib/tournament-native";
 import { addJackpotDeposit, deleteJackpotDeposit, deleteJackpotPayout, setNightJackpot, updateJackpotPayout } from "../lib/club-sessions";
 import { AiNotesError, MAX_NOTES_CHARS, readNightWithAi } from "../lib/ai-notes";
 import { getClubAiConfig, getClubAiStatus, updateClubAi } from "../lib/club-ai";
-import { cleanNightNote, clubJackpot, commitImport, deleteNight, listNightNotes, recordManualNight, setNightNote, JackpotInputError, listClubNights, loadJackpotPayoutsForExport, loadNightsForExport, previewImport, recordJackpotPayout, setLedgerResolution, undoImport, updateNight } from "../lib/club-sessions";
+import { loadClubDashboard, cleanNightNote, clubJackpot, commitImport, deleteNight, listNightNotes, recordManualNight, setNightNote, JackpotInputError, listClubNights, loadJackpotPayoutsForExport, loadNightsForExport, previewImport, recordJackpotPayout, setLedgerResolution, undoImport, updateNight } from "../lib/club-sessions";
 import { loadGameTools } from "../lib/game-tools";
 import { parseResolution } from "../lib/night-balance";
 import { nightsToCsv, tournamentsToCsv } from "../lib/export-csv";
@@ -187,6 +191,71 @@ router.post("/clubs/current/import", requireAdminSession, async (req, res): Prom
     }
     throw error;
   }
+});
+
+/** Club player names, for matching imported spellings. */
+async function rosterNames(clubId: number): Promise<string[]> {
+  const rows = await db.select({ name: players.displayName }).from(players).where(eq(players.clubId, clubId)).limit(400);
+  return rows.map((row) => row.name);
+}
+
+/**
+ * Natural-language import: any spreadsheet, notes, chat log or picture, plus plain-English instructions.
+ * Nothing is saved here. The nights read are returned with the usual preview, and the site sends them
+ * back to /import/smart to save, so the AI runs once and what is saved is exactly what was checked.
+ */
+router.post("/clubs/current/import/smart/preview", requireAdminSession, async (req, res): Promise<void> => {
+  const clubId = adminClubId(res);
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  try {
+    const text = body.sheetUrl || typeof body.text === "string" ? await sourceText(body) : "";
+    if (text.length > MAX_SHEET_BYTES) throw new InputError("That is too large. Import it in smaller parts.");
+    let image;
+    if (body.image) {
+      const checked = validateNotesImage(body.image);
+      if ("error" in checked) throw new InputError(checked.error);
+      image = checked.value;
+    }
+    const instructions = typeof body.instructions === "string" ? body.instructions.slice(0, MAX_INSTRUCTIONS_CHARS) : "";
+    const config = await getClubAiConfig(clubId);
+    // A standard sheet is read without AI; anything else needs one call from the club's allowance up front.
+    const needsAi = Boolean(image || instructions.trim() || parseHistory(text, readInput(body)).error);
+    if (config && needsAi && !takeAiCall(clubId, 1)) {
+      res.status(429).json({ error: "Your club has used its AI allowance for today. Try again tomorrow, or use Date, Player, Buy-in and Cash-out columns." });
+      return;
+    }
+    const result = await smartImport({ text, image, instructions, dateOrder: readInput(body).dateOrder, roster: await rosterNames(clubId) }, config);
+    if (result.aiCalls > 1) takeAiCall(clubId, result.aiCalls - 1, Number.MAX_SAFE_INTEGER);
+    if (result.error) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({
+      preview: await previewImport(clubId, result.nights),
+      nights: result.nights,
+      warnings: result.warnings,
+      method: result.method,
+      summary: result.summary,
+    });
+  } catch (error) {
+    if (error instanceof InputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+});
+
+router.post("/clubs/current/import/smart", requireAdminSession, async (req, res): Promise<void> => {
+  const checked = checkNightsForCommit((req.body ?? {}).nights);
+  if ("error" in checked) {
+    res.status(400).json({ error: checked.error });
+    return;
+  }
+  const session = res.locals.adminSession as { memberName?: string | null };
+  const result = await commitImport(adminClubId(res), session.memberName ?? null, checked.nights, "import");
+  await recordAdminAction("history_imported", `Smart import: ${result.imported} night(s); ${result.duplicates} already recorded were skipped.`, req);
+  res.status(201).json(result);
 });
 
 router.delete("/clubs/current/import/:batchId", requireAdminSession, async (req, res): Promise<void> => {
@@ -576,19 +645,6 @@ router.get("/clubs/current/tournaments", requireAdminSession, async (_req, res):
   res.json({ tournaments: await listTournaments(adminClubId(res)) });
 });
 
-const NOTES_IMAGES_PER_CLUB_PER_DAY = 20;
-const notesImageUse = new Map<number, { day: string; count: number }>();
-
-/** Counts one use for the club today; false once the daily cap is reached. Per server instance, like the other rate limits. */
-function takeNotesImageUse(clubId: number): boolean {
-  const day = new Date().toISOString().slice(0, 10);
-  const entry = notesImageUse.get(clubId);
-  const count = entry?.day === day ? entry.count : 0;
-  if (count >= NOTES_IMAGES_PER_CLUB_PER_DAY) return false;
-  notesImageUse.set(clubId, { day, count: count + 1 });
-  return true;
-}
-
 /** Reads a screenshot of notes into text lines. The site then fills the form from them, and nothing is saved here. */
 router.post("/clubs/current/sessions/notes-image", requireMemberSession, async (req, res): Promise<void> => {
   const actor = ledgerActor(res);
@@ -602,8 +658,9 @@ router.post("/clubs/current/sessions/notes-image", requireMemberSession, async (
     res.status(403).json({ error: "Only the host of the open night or an admin can read notes into it." });
     return;
   }
-  if (!process.env.ANTHROPIC_API_KEY) {
-    res.status(503).json({ error: "Reading screenshots isn't switched on for this site. Paste the text instead." });
+  const config = await getClubAiConfig(memberClubId(res));
+  if (!config) {
+    res.status(503).json({ error: "Reading pictures needs the club's AI key. An admin can add one in club settings. Paste the text instead." });
     return;
   }
   const checked = validateNotesImage(req.body);
@@ -611,18 +668,18 @@ router.post("/clubs/current/sessions/notes-image", requireMemberSession, async (
     res.status(400).json({ error: checked.error });
     return;
   }
-  if (!takeNotesImageUse(memberClubId(res))) {
-    res.status(429).json({ error: "Your club has used its screenshot reads for today. Paste the text instead, or try tomorrow." });
+  if (!takeAiCall(memberClubId(res))) {
+    res.status(429).json({ error: "Your club has used its AI reads for today. Paste the text instead, or try tomorrow." });
     return;
   }
   try {
-    res.json({ text: await readNightFromImage(checked.value) });
+    res.json({ text: await readNightWithAi({ image: checked.value }, config) });
   } catch (error) {
-    if (error instanceof NotesImageError) {
+    if (error instanceof AiNotesError) {
       res.status(422).json({ error: error.message });
       return;
     }
-    req.log?.error({ err: error instanceof Anthropic.APIError ? { status: error.status, message: error.message } : error }, "notes image read failed");
+    req.log?.error({ err: error }, "notes image read failed");
     res.status(502).json({ error: "Couldn't read that picture right now. Paste the text instead." });
   }
 });
@@ -694,17 +751,6 @@ router.put("/clubs/current/nights/:id/notes", requireAdminSession, async (req, r
   res.json({ id, notes: note });
 });
 
-const AI_READS_PER_CLUB_PER_DAY = 60;
-const aiReadUse = new Map<number, { day: string; count: number }>();
-function takeAiRead(clubId: number): boolean {
-  const day = new Date().toISOString().slice(0, 10);
-  const entry = aiReadUse.get(clubId);
-  const count = entry?.day === day ? entry.count : 0;
-  if (count >= AI_READS_PER_CLUB_PER_DAY) return false;
-  aiReadUse.set(clubId, { day, count: count + 1 });
-  return true;
-}
-
 /** Whether the AI reader is set up, for the Record tab. Members only learn on or off. */
 router.get("/clubs/current/ai", requireAdminSession, async (_req, res): Promise<void> => {
   res.json(await getClubAiStatus(adminClubId(res)));
@@ -725,7 +771,7 @@ router.post("/clubs/current/record/parse", requireAdminSession, async (req, res)
   const clubId = adminClubId(res);
   const config = await getClubAiConfig(clubId);
   if (!config) {
-    res.status(503).json({ error: "The AI reader isn't set up. An admin can add an OpenRouter key in club settings, or you can use the plain reader." });
+    res.status(503).json({ error: "The AI reader isn't set up. An admin can add the club's AI key in club settings, or you can use the plain reader." });
     return;
   }
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -747,7 +793,7 @@ router.post("/clubs/current/record/parse", requireAdminSession, async (req, res)
     res.status(400).json({ error: "Paste some notes or choose a picture." });
     return;
   }
-  if (!takeAiRead(clubId)) {
+  if (!takeAiCall(clubId)) {
     res.status(429).json({ error: "Your club has used its AI reads for today. Use the plain reader, or try tomorrow." });
     return;
   }
@@ -760,6 +806,25 @@ router.post("/clubs/current/record/parse", requireAdminSession, async (req, res)
     }
     req.log?.error({ err: error }, "AI notes read failed");
     res.status(502).json({ error: "The AI reader couldn't answer right now. Use the plain reader instead." });
+  }
+});
+
+/** Club Buzz: headlines about the latest results, written by the club's AI when it has a key. Members only. */
+router.get("/clubs/current/buzz", requireMemberSession, async (req, res): Promise<void> => {
+  const clubId = memberClubId(res);
+  const session = res.locals.memberSession as AuthSession;
+  const tone = BUZZ_TONES.find((value) => value === req.query.tone) ?? "banter";
+  const force = req.query.refresh === "1" && isClubAdmin(session.clubRole ?? "member");
+  const [dashboard, settings, config] = await Promise.all([
+    loadClubDashboard(clubId, session.clubName ?? "Your club"),
+    getClubSettings(clubId),
+    getClubAiConfig(clubId),
+  ]);
+  try {
+    res.json(await clubBuzz({ clubId, clubName: settings?.name ?? session.clubName ?? "Club", currency: settings?.currency ?? "AUD", dashboard, tone, config, allowAi: () => takeAiCall(clubId), force }));
+  } catch (error) {
+    req.log?.error({ err: error }, "club buzz failed");
+    res.status(502).json({ error: "Couldn't load the buzz right now." });
   }
 });
 

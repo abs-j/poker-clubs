@@ -169,7 +169,7 @@ export, no platform super-admin, no in-app way to edit a recorded night (delete 
 
 ## Since MVP (Oct 2026)
 
-- Night notes: paste "Ann - $10 -> $48" lines, or choose a screenshot of notes (Claude vision, optional `ANTHROPIC_API_KEY`, admin only, 20 reads per club per day).
+- Night notes: paste "Ann - $10 -> $48" lines, or choose a screenshot of notes (read by the club's AI key; see docs/AI_AND_HG_FEATURES.md).
 - Tournament CSV import (Tournament Log and Tournament Results tabs) and one picker for both files.
 - Deployed on Replit (Autoscale) at pokerclubs.abhayjhade.com.
 - Launch audit (31 Oct): credentialed CORS restricted to trusted origins, API security headers, claim-a-name no longer fails when the

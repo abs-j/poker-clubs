@@ -1,12 +1,13 @@
 import { eq } from "drizzle-orm";
 import { clubs, db } from "@workspace/db";
 import { cleanModelId } from "./ai-notes";
+import { DEFAULT_AI_MODEL, siteAiConfig, type AiConfig } from "./ai-client";
 import { openSecret, sealSecret } from "./secret-box";
 
-/** A fast, cheap vision-capable default an admin can change. */
-export const DEFAULT_AI_MODEL = "google/gemini-2.5-flash-lite";
+export { DEFAULT_AI_MODEL };
 
-export type ClubAiStatus = { enabled: boolean; model: string; keySet: boolean };
+/** keySet: the club saved its own key. siteKey: the site provides one, used when the club has none. */
+export type ClubAiStatus = { enabled: boolean; model: string; keySet: boolean; siteKey: boolean };
 
 async function row(clubId: number) {
   const [found] = await db.select({ model: clubs.aiModel, cipher: clubs.aiKeyCipher }).from(clubs).where(eq(clubs.id, clubId)).limit(1);
@@ -17,14 +18,17 @@ async function row(clubId: number) {
 export async function getClubAiStatus(clubId: number): Promise<ClubAiStatus> {
   const found = await row(clubId);
   const keySet = Boolean(found?.cipher && openSecret(found.cipher));
-  return { enabled: keySet, model: found?.model || DEFAULT_AI_MODEL, keySet };
+  const site = siteAiConfig();
+  return { enabled: keySet || Boolean(site), model: found?.model || site?.model || DEFAULT_AI_MODEL, keySet, siteKey: Boolean(site) };
 }
 
-/** The key and model to read notes with, or null when this club hasn't set one up. */
-export async function getClubAiConfig(clubId: number): Promise<{ apiKey: string; model: string } | null> {
+/** The one key and model every AI feature uses: the club's own, else the site's, else null (AI off). */
+export async function getClubAiConfig(clubId: number): Promise<AiConfig | null> {
   const found = await row(clubId);
   const apiKey = found?.cipher ? openSecret(found.cipher) : null;
-  return apiKey ? { apiKey, model: found?.model || DEFAULT_AI_MODEL } : null;
+  if (apiKey) return { apiKey, model: found?.model || DEFAULT_AI_MODEL, source: "club" };
+  const site = siteAiConfig();
+  return site ? { ...site, model: found?.model || site.model } : null;
 }
 
 export async function updateClubAi(clubId: number, input: { model?: unknown; apiKey?: unknown; clearKey?: unknown }): Promise<ClubAiStatus | { error: string }> {

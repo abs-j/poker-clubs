@@ -20,6 +20,9 @@ export type Route =
   | { name: "settings" }
   | { name: "data" }
   | { name: "jackpot" }
+  | { name: "insights" }
+  | { name: "chips" }
+  | { name: "schedule"; id?: number }
   | { name: "clubs" }
   | { name: "account" };
 

@@ -10,6 +10,7 @@ import { useClubSettings, type PresetChoice } from "@/components/club-settings-c
 import { MergeNames } from "@/components/merge-names";
 import { SettleHistory } from "@/components/settle-history";
 import { AiReaderSettings } from "@/components/ai-reader-settings";
+import { SmartImport } from "@/components/smart-import";
 import { ClubDataPanel } from "@/components/club-data-panel";
 import { JackpotPanel, JACKPOT_KEY } from "@/components/jackpot-panel";
 import { ME_KEY, useClub } from "../data";
@@ -368,10 +369,13 @@ export function SettingsScreen() {
 }
 
 export function DataScreen() {
+  const ai = useQuery({ queryKey: ["ai-status"], queryFn: () => accountApi.aiStatus(), retry: false });
   return (
     <div className="screen-enter pb-12">
       <SubHeader title="Import and export" />
       <div className="px-4">
+        <Card className="p-4"><SmartImport aiOn={ai.data?.enabled ?? false} /></Card>
+        <SectionTitle>Export and other imports</SectionTitle>
         <Card className="p-4"><ClubDataPanel embedded /></Card>
         <SectionTitle>Old debts</SectionTitle>
         <Card className="p-4"><SettleHistory /></Card>

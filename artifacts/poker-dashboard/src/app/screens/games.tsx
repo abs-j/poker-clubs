@@ -2,7 +2,8 @@
 // to settle up, a note, and edit or delete for those allowed.
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Coins, Crown, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { Check, Coins, Crown, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Share2, Trash2 } from "lucide-react";
+import { resultsText, settleTransfers } from "@/lib/insights";
 import { accountApi, type NightSettlement } from "@/lib/account-api";
 import { SETTLE_KEY, TOOLS_KEY, useClub, type Game } from "../data";
 import { dayLabel, dayNum, dowShort, errorText, firstName, money, monthTitle, netColor, netTone, ordinal, placeColor, plural, samePerson } from "../format";
@@ -172,6 +173,8 @@ export function GameScreen({ id }: { id: string }) {
           )}
         </Card>
 
+        <ShareResults game={game} />
+
         <SectionTitle>Results</SectionTitle>
         <Card className="overflow-hidden py-1" testId="list-results">
           {game.players.map((p, index) => (
@@ -254,6 +257,49 @@ export function GameScreen({ id }: { id: string }) {
         />
       )}
     </div>
+  );
+}
+
+/** Results and who pays whom as one message for the group chat (or copied when sharing isn't available). */
+function ShareResults({ game }: { game: Game }) {
+  const club = useClub();
+  const toast = useToast();
+  const settlement = useQuery({ queryKey: ["settlement", game.nightId], queryFn: () => accountApi.nightSettlement(game.nightId as number), enabled: game.nightId !== null });
+  const share = async () => {
+    const data = settlement.data;
+    let transfers = game.kind === "cash" ? settleTransfers(game.players) : [];
+    if (data?.bankName) {
+      transfers = data.lines
+        .filter((line) => line.netCents !== 0 && !line.settled && !samePerson(line.name, data.bankName))
+        .map((line) => (line.netCents < 0 ? { from: line.name, to: data.bankName as string, amount: -line.netCents / 100 } : { from: data.bankName as string, to: line.name, amount: line.netCents / 100 }));
+    }
+    const text = resultsText({
+      club: club.title,
+      title: game.kind === "tournament" ? game.title : "Cash game",
+      date: dayLabel(game.date),
+      pot: `${money(game.pot)} ${game.kind === "tournament" ? "prize pool" : "on the table"}`,
+      players: game.players.map((p) => ({ name: p.name, net: p.net, place: game.kind === "tournament" ? p.place : null })),
+      money,
+      transfers,
+      bank: data?.bankName ?? null,
+      link: window.location.origin,
+    });
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else {
+        await navigator.clipboard.writeText(text);
+        toast("Results copied. Paste them in your group chat");
+      }
+    } catch (problem) {
+      if ((problem as { name?: string })?.name !== "AbortError") {
+        await navigator.clipboard?.writeText(text).then(() => toast("Results copied")).catch(() => toast("Couldn't share from this browser"));
+      }
+    }
+  };
+  return (
+    <button type="button" className="btn btn-s mt-3" onClick={() => void share()} data-testid="button-share-results">
+      <Share2 className="h-5 w-5" />Share results
+    </button>
   );
 }
 

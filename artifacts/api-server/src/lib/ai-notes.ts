@@ -1,7 +1,8 @@
-// Reads a night's results out of pasted notes or a photo using the club's own OpenRouter key and model.
+// Reads a night's results out of pasted notes or a photo with the club's AI key (see ai-client.ts).
 // The model only returns text lines ("Ann - 10 -> 48"); the site parses them with the same code as any
 // pasted notes and shows the rows for checking, so a misread, or instructions written inside the notes
 // or picture, cannot change data on their own.
+import { AiError, aiChat, type AiConfig, type AiContent } from "./ai-client.ts";
 import { IMAGE_TYPES, MAX_IMAGE_CHARS, validateNotesImage, type NotesImage } from "./notes-image.ts";
 
 export { validateNotesImage, IMAGE_TYPES, MAX_IMAGE_CHARS };
@@ -28,29 +29,16 @@ export const cleanModelId = (value: unknown): string | null =>
 
 export async function readNightWithAi(
   input: AiNotesInput,
-  config: { apiKey: string; model: string },
+  config: { apiKey: string; model: string; source?: AiConfig["source"] },
   fetcher: typeof fetch = fetch,
 ): Promise<string> {
-  const content: unknown[] = [];
+  const content: Exclude<AiContent, string> = [];
   if (input.image) content.push({ type: "image_url", image_url: { url: `data:${input.image.mediaType};base64,${input.image.data}` } });
   content.push({ type: "text", text: input.text?.trim() ? `Notes:\n${input.text.trim()}` : "Read the player results in the picture." });
-
-  const response = await fetcher("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json", "X-Title": "Poker Clubs" },
-    body: JSON.stringify({
-      model: config.model,
-      max_tokens: 1500,
-      temperature: 0,
-      messages: [{ role: "system", content: SYSTEM }, { role: "user", content }],
-    }),
-    signal: AbortSignal.timeout(45_000),
-  });
-  if (response.status === 401 || response.status === 403) throw new AiNotesError("OpenRouter rejected this club's key. An admin can update it in club settings.");
-  if (response.status === 402) throw new AiNotesError("The club's OpenRouter account is out of credit.");
-  if (response.status === 429) throw new AiNotesError("OpenRouter is rate limiting this key. Try again in a minute.");
-  if (!response.ok) throw new AiNotesError("The AI reader couldn't answer right now. Paste the text into the plain reader instead.");
-  const body = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-  const text = body.choices?.[0]?.message?.content;
-  return typeof text === "string" ? text.trim() : "";
+  try {
+    return await aiChat({ system: SYSTEM, content, maxTokens: 1500, timeoutMs: 45_000 }, { source: "club", ...config }, fetcher);
+  } catch (error) {
+    if (error instanceof AiError) throw new AiNotesError(error.message);
+    throw error;
+  }
 }

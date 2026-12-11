@@ -1,7 +1,7 @@
 // You: your spot, then the club and account menus. Admin-only rows only appear for admins.
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BookOpen, ChevronRight, Database, Gem, KeyRound, LogOut, Settings, Shield, Smartphone, Repeat, UserPlus, Users } from "lucide-react";
+import { Activity, BarChart3, BookOpen, CalendarClock, ChevronRight, Database, Gem, KeyRound, LogOut, Settings, Shield, Smartphone, Repeat, UserPlus, Users } from "lucide-react";
 import { useInstallPrompt } from "@/hooks/use-install-prompt";
 import { installSteps } from "@/lib/install-platform";
 import { accountApi, extractInviteCode } from "@/lib/account-api";
@@ -40,6 +40,8 @@ export function YouScreen() {
         <SectionTitle>{club.title}</SectionTitle>
         <Card className="overflow-hidden py-1">
           <MenuRow icon={BookOpen} label="Club rules and points" onClick={() => nav.push({ name: "rules" })} testId="menu-rules" />
+          <MenuRow icon={BarChart3} label="Insights" hint="Records, head to head" tint="rgba(155,140,255,0.14)" color="#9B8CFF" onClick={() => nav.push({ name: "insights" })} testId="menu-insights" />
+          {club.isAdmin && <MenuRow icon={CalendarClock} label="Schedule games" hint="RSVPs" tint="rgba(200,245,96,0.12)" color="#C8F560" onClick={() => nav.push({ name: "schedule" })} testId="menu-schedule" />}
           <MenuRow icon={UserPlus} label="Invite people" hint="Link or QR" tint="rgba(200,245,96,0.12)" color="#C8F560" onClick={() => nav.push({ name: "invite" })} testId="menu-invite" />
           <MenuRow icon={Users} label="Members" tint="rgba(140,194,255,0.14)" color="#8CC2FF" onClick={() => nav.push({ name: "members" })} testId="menu-members" />
           <MenuRow icon={Gem} label="Bad beat jackpot" tint="rgba(255,197,96,0.14)" color="#FFC560" onClick={() => nav.push({ name: "jackpot" })} testId="menu-jackpot" />

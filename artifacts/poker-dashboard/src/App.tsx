@@ -20,6 +20,9 @@ import { GameScreen, GamesScreen } from "./app/screens/games";
 import { LiveScreen, LogScreen, RecordScreen, SetupScreen } from "./app/screens/record";
 import { TourneyResultScreen, TourneyScreen } from "./app/screens/tourney";
 import { NotesScreen } from "./app/screens/notes";
+import { InsightsScreen } from "./app/screens/insights";
+import { ChipsScreen } from "./app/screens/chips";
+import { ScheduleScreen } from "./app/screens/schedule";
 import { AccountScreen, ClubsScreen, RulesScreen, YouScreen } from "./app/screens/you";
 import { DataScreen, InviteScreen, JackpotScreen, MembersScreen, SettingsScreen } from "./app/screens/admin";
 
@@ -38,6 +41,7 @@ function usageSection(screen: Screen): UsageSection {
     case "game":
       return "sessions";
     case "profile":
+    case "insights":
       return "players";
     case "record":
     case "setup":
@@ -46,6 +50,8 @@ function usageSection(screen: Screen): UsageSection {
     case "notes":
     case "tourney":
     case "tourneyResult":
+    case "chips":
+    case "schedule":
       return "live";
     case "you":
     case "account":
@@ -98,6 +104,12 @@ function ScreenFor({ screen }: { screen: Screen }) {
       return <DataScreen />;
     case "jackpot":
       return <JackpotScreen />;
+    case "insights":
+      return <InsightsScreen />;
+    case "chips":
+      return <ChipsScreen />;
+    case "schedule":
+      return <ScheduleScreen id={screen.id} />;
   }
 }
 

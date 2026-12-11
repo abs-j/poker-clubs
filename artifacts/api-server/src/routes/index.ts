@@ -11,6 +11,7 @@ import avatarsRouter from "./avatars";
 import pokerRouter from "./poker";
 import adminRouter from "./admin";
 import platformUsageRouter from "./platform-usage";
+import scheduleRouter from "./schedule";
 
 const router: IRouter = Router();
 
@@ -26,5 +27,6 @@ router.use(avatarsRouter);
 router.use(pokerRouter);
 router.use(adminRouter);
 router.use(platformUsageRouter);
+router.use(scheduleRouter);
 
 export default router;

@@ -120,6 +120,30 @@ export type TournamentImportPreview = {
   warnings: string[];
 };
 
+export type SmartNight = { date: string; players: Array<{ name: string; buyIn: number; cashOut: number }> };
+export type SmartImportSource = { text?: string; sheetUrl?: string; image?: { data: string; mediaType: string }; instructions?: string; dateOrder?: "dmy" | "mdy" };
+export type SmartImportPreview = { preview: ImportPreview; nights: SmartNight[]; warnings: string[]; method: "standard" | "columns" | "read"; summary: string };
+export type BuzzTone = "friendly" | "banter" | "hype";
+export type BuzzItem = { emoji: string; headline: string; body: string; players: string[]; kind: string };
+export type ClubBuzz = { items: BuzzItem[]; ai: boolean; generatedAt: string; basedOn: string | null };
+
+export type RsvpStatus = "in" | "maybe" | "out";
+export type ScheduledGame = {
+  id: number;
+  startsAt: string;
+  kind: "cash" | "tournament";
+  title: string | null;
+  location: string | null;
+  buyIn: number | null;
+  note: string | null;
+  repeat: "none" | "weekly" | "fortnightly";
+  seats: number | null;
+  createdBy: string;
+  rsvps: { going: string[]; waiting: string[]; maybe: string[]; out: string[] };
+  myStatus: RsvpStatus | null;
+};
+export type ScheduleInput = { startsAt: string; kind: "cash" | "tournament"; title?: string; location?: string; buyIn?: string; note?: string; repeat: ScheduledGame["repeat"]; seats?: string };
+
 export class AccountError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -173,7 +197,7 @@ export function detectedDefaults(): { timezone?: string; currency?: string } {
 export type BalanceChoice = { mode: "jackpot" } | { mode: "player"; name: string } | { mode: "split" } | { mode: "none" };
 /** How a night recorded from notes settles a gap: the live choices, or amounts taken off any players. */
 export type RecordBalanceChoice = BalanceChoice | { mode: "custom"; deductions: Array<{ name: string; cents: number }> };
-export type AiStatus = { enabled: boolean; model: string; keySet: boolean };
+export type AiStatus = { enabled: boolean; model: string; keySet: boolean; siteKey: boolean };
 export type RecordedNight = { id: number; players: number; jackpotCents: number; deductions: Array<{ name: string; cents: number }> };
 
 export type JackpotPayout = {
@@ -325,6 +349,16 @@ export const accountApi = {
       "/api/clubs/current/import",
       send("POST", source),
     ),
+  /** Natural-language import: any file, notes, chat or picture plus instructions. Nothing is saved. */
+  smartImportPreview: (source: SmartImportSource) => request<SmartImportPreview>("/api/clubs/current/import/smart/preview", send("POST", source)),
+  smartImport: (nights: SmartNight[]) =>
+    request<{ batchId: string; imported: number; duplicates: number; playersAdded: number }>("/api/clubs/current/import/smart", send("POST", { nights })),
+  buzz: (tone: BuzzTone, refresh = false) => request<ClubBuzz>(`/api/clubs/current/buzz?tone=${tone}${refresh ? "&refresh=1" : ""}`, { cache: "no-store" }),
+  schedule: () => request<{ games: ScheduledGame[] }>("/api/clubs/current/schedule", { cache: "no-store" }),
+  scheduleGame: (input: ScheduleInput) => request<{ id: number }>("/api/clubs/current/schedule", send("POST", input)),
+  updateScheduledGame: (id: number, input: ScheduleInput) => request<{ id: number }>(`/api/clubs/current/schedule/${id}`, send("PATCH", input)),
+  unscheduleGame: (id: number) => request<void>(`/api/clubs/current/schedule/${id}`, { method: "DELETE" }),
+  rsvp: (id: number, status: RsvpStatus) => request<{ games: ScheduledGame[] }>(`/api/clubs/current/schedule/${id}/rsvp`, send("PUT", { status })),
   undoImport: (batchId: string) => request<{ removed: number }>(`/api/clubs/current/import/${batchId}`, { method: "DELETE" }),
   /** Edit and delete targets for Games cards, and whether this person can reopen the latest night. */
   gameTools: () => request<GameTools>("/api/clubs/current/game-tools", { cache: "no-store" }),

@@ -328,3 +328,46 @@ export type Invite = typeof invites.$inferSelect;
 export type ClubSession = typeof clubSessions.$inferSelect;
 export type SessionResult = typeof sessionResults.$inferSelect;
 export type ClubTournament = typeof clubTournaments.$inferSelect;
+
+/** A game on the calendar. A repeating one moves forward on its own once it has passed. */
+export const scheduledGames = pgTable(
+  "scheduled_games",
+  {
+    id: serial("id").primaryKey(),
+    clubId: integer("club_id")
+      .notNull()
+      .references(() => clubs.id, { onDelete: "cascade" }),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    /** "cash" or "tournament". */
+    kind: varchar("kind", { length: 16 }).notNull().default("cash"),
+    title: text("title"),
+    location: text("location"),
+    /** The usual buy-in, in cents, or null when not set. */
+    buyInCents: integer("buy_in_cents"),
+    note: text("note"),
+    /** "none", "weekly" or "fortnightly". */
+    repeat: varchar("repeat", { length: 16 }).notNull().default("none"),
+    /** Most seats, or null for no limit. Past it, "in" answers wait on a list. */
+    seats: integer("seats"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("scheduled_games_club_starts_idx").on(table.clubId, table.startsAt)],
+);
+
+/** Who is in, maybe or out for a scheduled game. One answer per person, by name. */
+export const gameRsvps = pgTable(
+  "game_rsvps",
+  {
+    id: serial("id").primaryKey(),
+    gameId: integer("game_id")
+      .notNull()
+      .references(() => scheduledGames.id, { onDelete: "cascade" }),
+    nameKey: varchar("name_key", { length: 120 }).notNull(),
+    playerName: text("player_name").notNull(),
+    /** "in", "maybe" or "out". */
+    status: varchar("status", { length: 8 }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("game_rsvps_game_name_idx").on(table.gameId, table.nameKey)],
+);

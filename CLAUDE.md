@@ -14,6 +14,10 @@ club settings and points rules, years, tournaments, email (Resend), Terms/Privac
 CSV export. Pushed to the private repo `abs-j/poker-clubs` as one clean commit; the old 234-commit Monash-derived
 history exists only on the local branch `full-history` (it contains Monash screenshots; don't push it public).
 
+On 11 Dec 2026 AI import (any format), AI Club Buzz, one shared AI key, and HG Poker-inspired features (scheduled games
+with RSVPs, share results, Insights, Run it back, chip counter) were added (`docs/AI_AND_HG_FEATURES.md`). Two new
+tables (`scheduled_games`, `game_rsvps`) need a schema push before deploying.
+
 ## Next, in order
 
 1. **Deploy on Replit**: done. Live at https://pokerclubs.abhayjhade.com (Autoscale). Still to do: run the launch checklist in

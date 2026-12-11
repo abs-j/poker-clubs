@@ -93,3 +93,23 @@ export async function shrinkImageToDataUrl(file: File, size = 256): Promise<stri
   }
   throw new Error("That image is too detailed to shrink. Try a simpler one.");
 }
+
+/** Shrinks a photo of notes or a results sheet to at most 1600px as a JPEG, for the AI reader. Returns base64 without the prefix. */
+export async function imageForAi(file: File): Promise<{ data: string; mediaType: string }> {
+  if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("That image could not be read. Try a JPEG or PNG.");
+  });
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Images are not supported in this browser.");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  const url = canvas.toDataURL("image/jpeg", 0.85);
+  return { data: url.slice(url.indexOf(",") + 1), mediaType: "image/jpeg" };
+}

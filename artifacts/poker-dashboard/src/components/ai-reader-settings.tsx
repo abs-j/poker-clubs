@@ -3,7 +3,7 @@ import { AccountError, accountApi, type AiStatus } from "@/lib/account-api";
 
 const input = "h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-primary";
 
-/** Admin: the club's own OpenRouter key and model for reading pasted notes and photos. The key is never shown again. */
+/** Admin: the one AI key (OpenRouter) and model behind every AI feature. The key is never shown again. */
 export function AiReaderSettings() {
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [model, setModel] = useState("");
@@ -36,11 +36,13 @@ export function AiReaderSettings() {
   if (!status) return null;
   return (
     <section id="ai-reader" className="mt-6 rounded-xl border border-border p-4" data-testid="section-ai-reader">
-      <h3 className="text-sm font-semibold">AI notes reader (OpenRouter)</h3>
+      <h3 className="text-sm font-semibold">Club AI key (OpenRouter)</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        Reads pasted notes and photos on the Record tab. Your club uses its own OpenRouter key, so any cost is billed to that account. Without a key, the plain reader still works.
+        One key powers every AI feature: importing past games in any format, reading notes and photos on the Record tab, and writing Club Buzz. Any cost is billed to the OpenRouter account the key belongs to. Without a key, standard imports, the plain notes reader and plain buzz still work.
       </p>
-      <p className="mt-2 text-xs font-semibold" data-testid="text-ai-status">{status.keySet ? "Key saved. The AI reader is on." : "No key saved. The AI reader is off."}</p>
+      <p className="mt-2 text-xs font-semibold" data-testid="text-ai-status">
+        {status.keySet ? "Your club's key is saved. AI features are on." : status.siteKey ? "Using the site's shared key. AI features are on. Add your own key to use your own account." : "No key saved. AI features are off."}
+      </p>
       <label className="mt-3 block text-[11px] font-semibold text-muted-foreground">
         Model
         <input className={`${input} mt-1 font-normal text-foreground`} value={model} onChange={(event) => setModel(event.target.value)} placeholder="vendor/model-name" data-testid="input-ai-model" />

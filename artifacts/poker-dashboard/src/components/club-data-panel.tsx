@@ -1,26 +1,19 @@
-import { useMemo, useState, type ChangeEvent } from "react";
-import { FileUp, Link2 } from "lucide-react";
+import { useState, type ChangeEvent } from "react";
+import { FileUp } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AccountError,
   accountApi,
-  type ImportPreview,
-  type ImportSource,
   type TournamentImportPreview,
 } from "@/lib/account-api";
 import { plural } from "@/lib/utils";
-import { formatCurrency, formatDate } from "@/views/shared";
+import { formatCurrency } from "@/views/shared";
 
 const button =
   "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-secondary disabled:opacity-60";
 const primary =
   "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-60";
-const input = "h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-primary";
 
-const money = (value: string) => {
-  const n = Number(value.replace(/[$,\s]/g, ""));
-  return Number.isFinite(n) ? n : 0;
-};
 
 function describe(error: unknown): string {
   return error instanceof AccountError ? error.message : "Something went wrong. Try again.";
@@ -36,7 +29,7 @@ export function ClubDataPanel({ embedded = false }: { embedded?: boolean }) {
       {!embedded && <p className="section-label text-primary">Results</p>}
       <h2 className={`${embedded ? "" : "mt-1 "}text-lg font-semibold tracking-tight`}>Club history</h2>
       <p className="mt-0.5 text-xs text-muted-foreground">
-        Nights you close at the table are recorded automatically. To catch up a night you missed, paste your notes on the Record tab with its date. Bring older results in here. Edit or delete a recorded night from the Games tab.
+        Download everything, or bring in past tournaments from the Tournament Log and Results sheets. Past cash games of any format go in through Import past games above.
       </p>
       <p className="mt-3 text-xs text-muted-foreground">
         Your results are yours.{" "}
@@ -53,7 +46,6 @@ export function ClubDataPanel({ embedded = false }: { embedded?: boolean }) {
         </a>{" "}
         sheets, which import back in the form below.
       </p>
-      <ImportSection onDone={reload} />
       <ImportTournaments onDone={reload} />
     </div>
   );
@@ -175,227 +167,6 @@ function ImportTournaments({ onDone }: { onDone: () => void }) {
           {done.duplicates > 0 ? `; ${done.duplicates} already recorded ${done.duplicates === 1 ? "was" : "were"} skipped` : ""}. Reload to see them on the dashboard.
         </p>
       ) : null}
-    </section>
-  );
-}
-
-function ImportSection({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<"paste" | "sheet">("paste");
-  const [text, setText] = useState("");
-  const [sheetUrl, setSheetUrl] = useState("");
-  const [dateOrder, setDateOrder] = useState<"dmy" | "mdy">("dmy");
-  const [fileName, setFileName] = useState("");
-  const [preview, setPreview] = useState<{ preview: ImportPreview; warnings: string[]; rowsRead: number } | null>(null);
-  const [result, setResult] = useState<{ batchId: string; imported: number; playersAdded: number } | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const source = useMemo<ImportSource>(
-    () => (mode === "sheet" ? { sheetUrl: sheetUrl.trim(), dateOrder } : { text, dateOrder }),
-    [mode, sheetUrl, text, dateOrder],
-  );
-  const ready = mode === "sheet" ? sheetUrl.trim().length > 0 : text.trim().length > 0;
-  const reset = () => {
-    setPreview(null);
-    setResult(null);
-    setError("");
-  };
-
-  const onFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (file.size > 1_500_000) {
-      setError("That file is too large. Split it into smaller files.");
-      return;
-    }
-    void file.text().then((content) => {
-      setText(content);
-      setFileName(file.name);
-      reset();
-    });
-  };
-
-  const check = async () => {
-    setBusy(true);
-    reset();
-    try {
-      setPreview(await accountApi.previewImport(source));
-    } catch (caught) {
-      setError(describe(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const run = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      setResult(await accountApi.importHistory(source));
-      setPreview(null);
-      onDone();
-    } catch (caught) {
-      setError(describe(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className="mt-6" data-testid="section-import">
-      <p className="text-sm font-semibold">Import past results</p>
-      <p className="text-xs text-muted-foreground">
-        A spreadsheet with Date, Player, Buy-in and Cash-out columns. The date can be on the first row of each night only.
-      </p>
-      <div role="tablist" className="mt-3 grid max-w-xs grid-cols-2 rounded-xl bg-secondary/60 p-1 text-xs font-semibold">
-        {(["paste", "sheet"] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={mode === value}
-            onClick={() => {
-              setMode(value);
-              reset();
-            }}
-            data-testid={`tab-import-${value}`}
-            className={`h-8 rounded-lg ${mode === value ? "bg-background shadow-sm" : "text-muted-foreground"}`}
-          >
-            {value === "paste" ? "Paste or file" : "Google Sheet"}
-          </button>
-        ))}
-      </div>
-
-      {mode === "paste" ? (
-        <div className="mt-3 space-y-2">
-          <textarea
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-              reset();
-            }}
-            rows={6}
-            placeholder={"Date\tPlayer\tBuy-in\tCash-out\n13/03/2026\tSam\t$20\t$35"}
-            data-testid="input-import-text"
-            className="w-full rounded-lg border border-border bg-background p-3 font-mono text-xs outline-none focus:border-primary"
-          />
-          <label className={`${button} cursor-pointer`}>
-            <FileUp className="h-4 w-4" />
-            {fileName || "Choose a CSV file"}
-            <input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" onChange={onFile} className="sr-only" data-testid="input-import-file" />
-          </label>
-        </div>
-      ) : (
-        <div className="mt-3 space-y-2">
-          <div className="flex items-center gap-2">
-            <Link2 className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <input
-              value={sheetUrl}
-              onChange={(event) => {
-                setSheetUrl(event.target.value);
-                reset();
-              }}
-              placeholder="https://docs.google.com/spreadsheets/d/…"
-              data-testid="input-import-sheet"
-              className={`${input} flex-1`}
-            />
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            Share the sheet as &ldquo;Anyone with the link can view&rdquo;. The link&apos;s tab (gid) is the one imported.
-          </p>
-        </div>
-      )}
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          Dates are
-          <select
-            value={dateOrder}
-            onChange={(event) => {
-              setDateOrder(event.target.value as "dmy" | "mdy");
-              reset();
-            }}
-            className="h-10 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
-            data-testid="select-date-order"
-          >
-            <option value="dmy">day / month / year</option>
-            <option value="mdy">month / day / year</option>
-          </select>
-        </label>
-        <button type="button" disabled={busy || !ready} onClick={() => void check()} className={primary} data-testid="button-import-check">
-          {busy && !preview ? "Reading…" : "Check it"}
-        </button>
-      </div>
-
-      {error && (
-        <p role="alert" data-testid="status-import-error" className="mt-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
-      )}
-
-      {preview && (
-        <div className="mt-3 rounded-xl border border-border p-3 text-sm" data-testid="box-import-preview">
-          <p className="font-semibold">
-            {preview.preview.nights} night{preview.preview.nights === 1 ? "" : "s"} ready
-            {preview.preview.firstDate && preview.preview.lastDate ? ` · ${formatDate(preview.preview.firstDate)} to ${formatDate(preview.preview.lastDate)}` : ""}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {plural(preview.preview.players, "player")}
-            {preview.preview.newPlayers.length > 0 ? `, ${preview.preview.newPlayers.length} new to the roster` : ""}
-            {preview.preview.duplicates > 0 ? ` · ${preview.preview.duplicates} already recorded, skipped` : ""}
-          </p>
-          {preview.preview.newPlayers.length > 0 && (
-            <details className="mt-2 text-xs">
-              <summary className="cursor-pointer font-semibold">New names</summary>
-              <p className="mt-1 text-muted-foreground">{preview.preview.newPlayers.join(", ")}</p>
-            </details>
-          )}
-          {preview.warnings.length > 0 && (
-            <details className="mt-2 text-xs">
-              <summary className="cursor-pointer font-semibold text-amber-700 dark:text-amber-300">
-                {preview.warnings.length} thing{preview.warnings.length === 1 ? "" : "s"} to look at
-              </summary>
-              <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
-                {preview.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </details>
-          )}
-          <button
-            type="button"
-            disabled={busy || preview.preview.nights === 0}
-            onClick={() => void run()}
-            className={`${primary} mt-3`}
-            data-testid="button-import-run"
-          >
-            {preview.preview.nights === 0 ? "Nothing new to import" : `Import ${preview.preview.nights} night${preview.preview.nights === 1 ? "" : "s"}`}
-          </button>
-        </div>
-      )}
-
-      {result && (
-        <div className="mt-3 rounded-xl border border-border bg-secondary/40 p-3 text-sm" data-testid="box-import-done">
-          <p className="font-semibold">
-            Imported {result.imported} night{result.imported === 1 ? "" : "s"}
-            {result.playersAdded > 0 ? ` and ${result.playersAdded} new players` : ""}.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" className={primary} onClick={() => window.location.reload()} data-testid="button-import-reload">
-              See the leaderboard
-            </button>
-            {result.imported > 0 && (
-              <button
-                type="button"
-                className={button}
-                onClick={() => void accountApi.undoImport(result.batchId).then(() => { setResult(null); onDone(); }).catch((e) => setError(describe(e)))}
-              >
-                Undo this import
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </section>
   );
 }
