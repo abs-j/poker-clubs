@@ -842,6 +842,8 @@ globalThis.onCheckFailed = (name) => page.screenshot({ path: `${OUT}/failed-${na
 const visible = (selector, timeout = 15000, on = page) => on.waitForSelector(selector, { visible: true, timeout });
 const tap = async (selector, on = page) => {
   await visible(selector, 15000, on);
+  // Centre it first so the fixed tab bar never sits on top of what is tapped.
+  await on.$eval(selector, (node) => node.scrollIntoView({ block: "center" }));
   await on.click(selector);
 };
 const fill = async (selector, value, on = page) => {
@@ -895,7 +897,9 @@ await check("signing in lands on Standings with the tab bar on screen", async ()
 });
 
 await check("Standings has a podium, a ranked list, months and club points", async () => {
-  // Club points are monthly, so the toggle is on a month.
+  // All time is the default; club points are monthly, so the toggle is on a month.
+  await visible('[data-testid="podium"]');
+  await tap('[data-testid^="period-"]:not([data-testid="period-ALL"])');
   await tap('[data-testid="seg-points"]');
   await visible('[data-testid="list-standings"]');
   await tap('[data-testid="seg-money"]');
@@ -912,6 +916,59 @@ await check("tapping a ranked player opens their profile, and back returns", asy
   await page.screenshot({ path: `${OUT}/profile.png` });
   await back();
   await visible('[data-testid="list-standings"]');
+});
+
+await check("a profile shows trophies, game-by-game results and who they play with", async () => {
+  await home();
+  await tap('[data-testid="period-ALL"]');
+  await tap('[data-testid="standing-1"]');
+  await visible('[data-testid="trophy-shelf"]');
+  await visible('[data-testid="list-opponents"]');
+  expect((await count('[data-testid^="trophy-"]')) >= 9, "the trophy shelf is missing badges");
+  await tap('[data-testid="trophy-first-win"]');
+  await visible('[data-testid="sheet-trophy"]');
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  await back();
+});
+
+await check("the leaderboard sorts by games, wins, average and return", async () => {
+  await home();
+  await tap('[data-testid="period-ALL"]');
+  for (const sort of ["games", "wins", "avg", "roi", "net"]) {
+    await tap(`[data-testid="sort-${sort}"]`);
+    if (sort === "avg" || sort === "roi") {
+      // Average and return rank regulars only, so a small test club may have nobody there yet.
+      await visible('[data-testid="text-regulars-note"]');
+      continue;
+    }
+    expect((await count('[data-testid^="standing-"]')) >= 4, `sorting by ${sort} lost rows`);
+  }
+});
+
+await check("Trends draws running totals, and tournament standings rank tournament results", async () => {
+  await home();
+  await tap('[data-testid="link-trends"]');
+  await visible('[data-testid="chart-running-totals"]');
+  await visible('[data-testid="chart-pots"]');
+  await back();
+  await tap('[data-testid="link-tourney-standings"]');
+  await visible('[data-testid="card-tournament-leaderboard"]');
+  await waitForText(/[Bb]iggest [Pp]ayout|BIGGEST PAYOUT/);
+  await back();
+});
+
+await check("Games can be filtered to one player's games", async () => {
+  await home();
+  await tap('[data-testid="tab-games"]');
+  await visible('[data-testid^="game-c"]');
+  const all = await count('[data-testid^="game-"]');
+  await page.type('[data-testid="input-player-search"]', "zzzz-nobody");
+  await waitForText(/No games found/);
+  await page.$eval('[data-testid="input-player-search"]', (n) => n.select());
+  await page.keyboard.press("Backspace");
+  await visible('[data-testid^="game-c"]');
+  expect((await count('[data-testid^="game-"]')) === all, "clearing the search did not bring the games back");
 });
 
 await check("Games lists cash games and the tournament, and a game opens its results", async () => {
@@ -1073,7 +1130,8 @@ await check("a live tournament with top-ups and knockouts saves its prizes", asy
   await page.waitForFunction(() => document.querySelectorAll('[data-testid^="game-t"]').length === 2, { timeout: 15000 });
   const dash = await (await api("/api/poker/dashboard", { jar: browseJar })).json();
   const saved = dash.tournaments.find((t) => t.title !== "Browse Freezeout");
-  expect(saved && saved.totalCollected === 90, `expected 4 x $20 + one $10 top-up, got ${saved?.totalCollected}`);
+  // New games default to a $10 buy-in.
+  expect(saved && saved.totalCollected === 50, `expected 4 x $10 + one $10 top-up, got ${saved?.totalCollected}`);
   const ann = saved.results.find((r) => r.player === "Ann");
   expect(ann.finishPlace === 1 && ann.topUp === true && ann.knockouts === 3, `Ann's result: ${JSON.stringify(ann)}`);
 });

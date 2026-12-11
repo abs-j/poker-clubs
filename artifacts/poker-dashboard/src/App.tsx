@@ -24,6 +24,8 @@ import { InsightsScreen } from "./app/screens/insights";
 import { ChipsScreen } from "./app/screens/chips";
 import { ScheduleScreen } from "./app/screens/schedule";
 import { AccountScreen, ClubsScreen, RulesScreen, YouScreen } from "./app/screens/you";
+import { TourneyStandingsScreen, TrendsScreen } from "./app/screens/trends";
+import { useNewBadgeToast } from "./app/insights";
 import { DataScreen, InviteScreen, JackpotScreen, MembersScreen, SettingsScreen } from "./app/screens/admin";
 
 const PlatformUsagePage = lazy(() => import("./views/platform-usage").then((m) => ({ default: m.PlatformUsagePage })));
@@ -42,6 +44,8 @@ function usageSection(screen: Screen): UsageSection {
       return "sessions";
     case "profile":
     case "insights":
+    case "trends":
+    case "tourneyStandings":
       return "players";
     case "record":
     case "setup":
@@ -110,6 +114,10 @@ function ScreenFor({ screen }: { screen: Screen }) {
       return <ChipsScreen />;
     case "schedule":
       return <ScheduleScreen id={screen.id} />;
+    case "trends":
+      return <TrendsScreen />;
+    case "tourneyStandings":
+      return <TourneyStandingsScreen />;
   }
 }
 
@@ -117,6 +125,7 @@ function Shell() {
   const nav = useNav();
   const club = useClub();
   useMemberUsageTracking(usageSection(nav.route));
+  useNewBadgeToast();
   return (
     <Column>
       <main key={`${nav.depth}-${nav.route.name}`} className="tab-safe">

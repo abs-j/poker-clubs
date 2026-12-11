@@ -2,13 +2,13 @@
 // to settle up, a note, and edit or delete for those allowed.
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Coins, Crown, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Share2, Trash2 } from "lucide-react";
+import { Check, Coins, Crown, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Search, Share2, Trash2, X } from "lucide-react";
 import { resultsText, settleTransfers } from "@/lib/insights";
 import { accountApi, type NightSettlement } from "@/lib/account-api";
 import { SETTLE_KEY, TOOLS_KEY, useClub, type Game } from "../data";
-import { dayLabel, dayNum, dowShort, errorText, firstName, money, monthTitle, netColor, netTone, ordinal, placeColor, plural, samePerson } from "../format";
+import { dayLabel, dayNum, dowShort, errorText, firstName, money, monthTitle, nameKey, netColor, netTone, ordinal, placeColor, plural, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, Empty, ErrorLine, FaceStack, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
+import { Avatar, Card, Empty, ErrorLine, FaceStack, PickGrid, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
 
 type Filter = "all" | "cash" | "tournament";
 const NOTES_KEY = ["night-notes"];
@@ -17,10 +17,14 @@ export function GamesScreen() {
   const club = useClub();
   const nav = useNav();
   const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const needle = nameKey(query.trim());
+  // With a search, show only games someone matching played, and their result on each card.
+  const focusIn = (game: Game) => (needle ? game.players.find((p) => nameKey(p.name).includes(needle))?.name : undefined);
   const settle = useQuery({ queryKey: SETTLE_KEY, queryFn: () => accountApi.settleUp(), staleTime: 30_000 });
   const unsettled = useMemo(() => new Map((settle.data?.nights ?? []).filter((n) => n.unsettled > 0 && n.state !== "none").map((n) => [n.nightId, n.unsettled])), [settle.data]);
 
-  const shown = club.games.filter((game) => filter === "all" || game.kind === filter);
+  const shown = club.games.filter((game) => (filter === "all" || game.kind === filter) && (!needle || !!focusIn(game)));
   const groups = useMemo(() => {
     const out: Array<{ month: string; games: Game[] }> = [];
     for (const game of shown) {
@@ -30,13 +34,41 @@ export function GamesScreen() {
     }
     return out;
   }, [shown]);
+  const matched = needle ? shown.flatMap((g) => g.players.filter((p) => nameKey(p.name).includes(needle))) : [];
+  const matchedNet = matched.reduce((sum, p) => sum + p.net, 0);
 
   return (
     <div className="tab-safe screen-enter">
       <TabHeader title="Games" club={club.title} />
       <div className="px-4">
         <Seg value={filter} onChange={setFilter} label="Show" options={[{ id: "all", label: "All" }, { id: "cash", label: "Cash" }, { id: "tournament", label: "Tournaments" }]} />
-        {shown.length === 0 && (
+        <label className="relative mt-3 block">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C6270]" />
+          <input
+            className="field !pl-10 !pr-10"
+            data-testid="input-player-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Find games by player"
+            aria-label="Find games by player"
+            list="games-players"
+          />
+          {query && (
+            <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground">
+              <X className="h-4 w-4" />
+            </button>
+          )}
+          <datalist id="games-players">{club.allTime.map((row) => <option key={row.name} value={row.name} />)}</datalist>
+        </label>
+        {needle && shown.length > 0 && (
+          <p className="mt-2 px-1 text-[13px] text-muted-foreground" data-testid="text-search-summary">
+            {plural(shown.length, "game")} · <span className={netTone(matchedNet)}>{money(matchedNet, true)}</span> across them
+          </p>
+        )}
+        {needle && shown.length === 0 && (
+          <div className="mt-4"><Empty title="No games found" body={`Nobody matching "${query.trim()}" played a game here.`} /></div>
+        )}
+        {!needle && shown.length === 0 && (
           <div className="mt-4">
             <Empty title="Nothing here yet" body={filter === "tournament" ? "Tournaments you record show up here." : "Every game you record shows up here, newest first."} action={<button type="button" className="btn btn-p" onClick={() => nav.goTab("record")}>Record a game</button>} />
           </div>
@@ -49,7 +81,7 @@ export function GamesScreen() {
             </div>
             <div className="grid gap-2.5">
               {group.games.map((game) => (
-                <GameCard key={game.key} game={game} me={club.me} unsettled={game.nightId ? unsettled.get(game.nightId) ?? 0 : 0} onOpen={() => nav.push({ name: "game", id: game.key })} />
+                <GameCard key={game.key} game={game} me={focusIn(game) ?? club.me} self={club.me} unsettled={game.nightId ? unsettled.get(game.nightId) ?? 0 : 0} onOpen={() => nav.push({ name: "game", id: game.key })} />
               ))}
             </div>
           </section>
@@ -59,7 +91,7 @@ export function GamesScreen() {
   );
 }
 
-function GameCard({ game, me, unsettled, onOpen }: { game: Game; me: string; unsettled: number; onOpen: () => void }) {
+function GameCard({ game, me, self, unsettled, onOpen }: { game: Game; me: string; self: string; unsettled: number; onOpen: () => void }) {
   const tournament = game.kind === "tournament";
   const top = game.players[0];
   const mine = game.players.find((p) => samePerson(p.name, me));
@@ -82,7 +114,7 @@ function GameCard({ game, me, unsettled, onOpen }: { game: Game; me: string; uns
           </span>
         </span>
         <span className="text-right">
-          <span className="block text-xs text-muted-foreground">{mine ? "You" : tournament ? "Winner" : "Top"}</span>
+          <span className="block text-xs text-muted-foreground">{mine ? (samePerson(mine.name, self) ? "You" : firstName(mine.name)) : tournament ? "Winner" : "Top"}</span>
           <span className={`disp num block text-[15px] font-bold ${netTone((mine ?? top)?.net ?? 0)}`}>{mine ? money(mine.net, true) : top ? firstName(top.name) : "–"}</span>
         </span>
       </div>
@@ -400,19 +432,12 @@ function SettlePanel({ nightId }: { nightId: number }) {
         <ErrorLine text={error} />
       </Card>
       <Sheet open={bankOpen} onClose={() => setBankOpen(false)} title="Who held the cash?" line="Everyone settles with the bank." testId="sheet-bank">
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {data.lines.map((line) => (
-            <button
-              type="button"
-              key={line.playerId}
-              onClick={() => accountApi.setNightBank(nightId, line.name).then((next) => { apply(next); setBankOpen(false); }).catch((problem) => setError(errorText(problem)))}
-              className="flex flex-col items-center gap-1.5 rounded-2xl border p-2.5"
-              style={{ background: samePerson(line.name, data.bankName) ? "rgba(200,245,96,0.1)" : "#1B1E27", borderColor: samePerson(line.name, data.bankName) ? "#C8F560" : "transparent" }}
-            >
-              <Avatar name={line.name} size={40} />
-              <span className="text-xs font-semibold">{firstName(line.name)}</span>
-            </button>
-          ))}
+        <div className="mt-4">
+          <PickGrid
+            names={data.lines.map((line) => line.name)}
+            selected={(name) => samePerson(name, data.bankName)}
+            onPick={(name) => accountApi.setNightBank(nightId, name).then((next) => { apply(next); setBankOpen(false); }).catch((problem) => setError(errorText(problem)))}
+          />
         </div>
         {data.bankName && (
           <button type="button" className="btn btn-s mt-4" onClick={() => accountApi.setNightBank(nightId, null).then((next) => { apply(next); setBankOpen(false); }).catch((problem) => setError(errorText(problem)))}>No bank</button>

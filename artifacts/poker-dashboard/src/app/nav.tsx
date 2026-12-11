@@ -24,7 +24,9 @@ export type Route =
   | { name: "chips" }
   | { name: "schedule"; id?: number }
   | { name: "clubs" }
-  | { name: "account" };
+  | { name: "account" }
+  | { name: "trends" }
+  | { name: "tourneyStandings" };
 
 type Nav = {
   route: Route;

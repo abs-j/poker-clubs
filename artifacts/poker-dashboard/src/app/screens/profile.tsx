@@ -1,9 +1,13 @@
 // One player: their all-time line, the numbers that matter, points this month and every game.
 import { useMemo, useRef, useState } from "react";
-import { Camera, Flame, Percent, Star, Target, TrendingUp, Trophy, Wallet } from "lucide-react";
+import { Camera, ChevronRight, Flame, Percent, Star, Target, TrendingDown, TrendingUp, Trophy, Wallet } from "lucide-react";
 import { AVATAR_PRESETS, AvatarArt } from "@/components/avatar-art";
 import { shrinkImageToDataUrl, useAvatarMutations } from "@/lib/avatars";
-import { buildPointsLeaderboard, pointsFor } from "@/lib/points";
+import { pointsFor } from "@/lib/points";
+import { careerFor } from "@/lib/career";
+import { buildResultsByGame } from "@/lib/club-charts";
+import { Columns } from "../charts";
+import { BadgeIcons, FormDots, HeadToHead, PointsSheet, RegularOpponents, TrophyShelf } from "../insights";
 import { useClub } from "../data";
 import { dayLabel, errorText, money, monthTitle, nameKey, netColor, netTone, ordinal, placeColor, plural, round2, samePerson } from "../format";
 import { useNav } from "../nav";
@@ -38,18 +42,20 @@ export function ProfileScreen({ player }: { player: string }) {
     return count;
   })();
   const month = club.months[0];
-  const points = useMemo(
-    () => (month ? pointsFor(buildPointsLeaderboard(club.cashSessions, club.tournaments, { season: month, rules: club.settings.points.rules }), player) : null),
-    [month, club.cashSessions, club.tournaments, club.settings.points.rules, player],
-  );
+  const points = useMemo(() => (month ? pointsFor(club.pointsFor(month), player) : null), [month, club, player]);
+  const [pointsOpen, setPointsOpen] = useState(false);
+  const career = careerFor(club.careers, player);
+  const byGame = useMemo(() => buildResultsByGame(club.chartSessions, player), [club.chartSessions, player]);
 
   const stats = [
     { label: "Games", value: String(played.length || total?.games || 0), icon: Target, color: "#8CC2FF" },
     { label: "Wins", value: String(wins), icon: Trophy, color: "#FFC560" },
     { label: "Avg per game", value: money(played.length ? net / played.length : 0, true), icon: TrendingUp, color: netColor(net) },
-    { label: "Return on buy-ins", value: `${buyIns > 0 ? Math.round((net / buyIns) * 100) : 0}%`, icon: Percent, color: netColor(net) },
+    { label: "Return", value: `${buyIns > 0 ? Math.round((net / buyIns) * 100) : 0}%`, icon: Percent, color: netColor(net) },
     { label: "Best game", value: best ? money(best.row.net, true) : "–", icon: Star, color: "#C8F560" },
-    { label: streak > 1 ? "Winning streak" : "In the money", value: streak > 1 ? String(streak) : `${played.length ? Math.round((played.filter((i) => i.row.net > 0).length / played.length) * 100) : 0}%`, icon: streak > 1 ? Flame : Wallet, color: "#FF8A65" },
+    { label: "Worst game", value: played.length ? money(Math.min(...played.map((i) => i.row.net)), true) : "–", icon: TrendingDown, color: "#FF8A65" },
+    { label: "In profit", value: `${played.length ? Math.round((played.filter((i) => i.row.net > 0).length / played.length) * 100) : 0}%`, icon: Wallet, color: "#8CC2FF" },
+    { label: streak > 1 ? "Winning streak now" : "Longest win streak", value: String(streak > 1 ? streak : career?.longestWinStreak ?? 0), icon: Flame, color: "#FF8A65" },
   ];
 
   return (
@@ -63,8 +69,9 @@ export function ProfileScreen({ player }: { player: string }) {
               {isMe && <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-lime text-background"><Camera className="h-3.5 w-3.5" /></span>}
             </button>
             <div className="min-w-0 flex-1">
-              <h2 data-testid="text-profile-name" className="disp truncate text-2xl font-bold">{player}</h2>
+              <h2 data-testid="text-profile-name" className="disp truncate text-2xl font-bold">{player}<BadgeIcons name={player} /></h2>
               <p className="text-sm text-muted-foreground">{rank >= 0 ? `${ordinal(rank + 1)} of ${club.allTime.length} all time` : "No games yet"}</p>
+              <div className="mt-1.5"><FormDots player={player} /></div>
             </div>
           </div>
           <p className="lbl mt-5">All-time net</p>
@@ -87,15 +94,30 @@ export function ProfileScreen({ player }: { player: string }) {
         </div>
 
         {month && (
-          <Card className="mt-3 flex items-center gap-3 p-4">
+          <button type="button" disabled={!points} onClick={() => setPointsOpen(true)} data-testid="card-profile-points" className="card mt-3 flex w-full items-center gap-3 p-4 text-left">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet/15 text-violet"><Star className="h-5 w-5" /></span>
             <span className="flex-1">
               <span className="block text-xs font-semibold text-muted-foreground">Club points, {monthTitle(month)}</span>
-              <span className="block text-sm font-semibold">{points ? `${ordinal(points.rank)} · ${plural(points.nights, "game")}` : "Not scored this month"}</span>
+              <span className="block text-sm font-semibold">{points ? `${ordinal(points.rank)} · ${plural(points.nights, "game")} · see how` : "Not scored this month"}</span>
             </span>
             <span className="disp num text-2xl font-bold text-violet">{points ? Math.round(points.points) : 0}</span>
-          </Card>
+            {points && <ChevronRight className="h-4 w-4 text-[#5C6270]" />}
+          </button>
         )}
+        {month && <PointsSheet row={pointsOpen ? points : null} month={month} onClose={() => setPointsOpen(false)} />}
+
+        {byGame.length >= 2 && (
+          <>
+            <SectionTitle>Game by game</SectionTitle>
+            <Card className="p-4" testId="card-results-by-game">
+              <Columns items={byGame.map((g) => ({ key: `${g.date}-${g.sessionNumber}`, value: g.net, label: `${dayLabel(g.date)} · ${plural(g.playerCount, "player")}` }))} />
+            </Card>
+          </>
+        )}
+
+        <TrophyShelf player={player} />
+        {!isMe && <HeadToHead player={player} />}
+        <RegularOpponents player={player} />
 
         <SectionTitle>Games</SectionTitle>
         {played.length === 0 ? (

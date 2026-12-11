@@ -153,6 +153,16 @@ export function installDemoApi() {
     if (path === "/api/clubs/current/jackpot") return json({ total: 0, nights: 0, payouts: [], deposits: [], nightEntries: [] });
     if (path === "/api/clubs/current/invite") return json({ invites: [] });
     if (path === "/api/clubs/current/schedule" && method === "GET") return json({ games: [] });
+    if (path === "/api/clubs/current/buzz" && method === "GET") {
+      const latest = state.dashboard.sessions[state.dashboard.sessions.length - 1];
+      const top = latest ? [...latest.players].sort((a, b) => b.net - a.net)[0] : null;
+      const leader = state.dashboard.leaderboard[0];
+      const items = [
+        top && top.net > 0 ? { kind: "latest", emoji: "💰", headline: `${top.player} took the latest cash game`, body: `Up $${Math.round(top.net)} with ${latest.players.length} at the table.`, players: [top.player] } : null,
+        leader ? { kind: "all-time-leader", emoji: "👑", headline: `${leader.name} leads all time`, body: `$${Math.round(leader.profitTotal)} up across ${leader.gamesPlayed} games.`, players: [leader.name] } : null,
+      ].filter(Boolean);
+      return json({ items, ai: false, generatedAt: new Date().toISOString(), basedOn: latest?.date ?? null });
+    }
     if (path === "/api/clubs/current/members") {
       return json({
         members: DEMO_PLAYERS.map((player, index) => ({

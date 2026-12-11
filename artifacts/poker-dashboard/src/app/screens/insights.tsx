@@ -5,7 +5,7 @@ import { clubTotals, headToHead, leaders, monthlyTrend, type Leader } from "@/li
 import { useClub } from "../data";
 import { dateLabel, firstName, money, monthChip, nameKey, netTone, plural, samePerson, shortMoney } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, ChipRow, Empty, SectionTitle, Seg, Sheet, SubHeader } from "../ui";
+import { Avatar, Card, ChipRow, Empty, PickGrid, SectionTitle, Seg, Sheet, SubHeader } from "../ui";
 
 const ICON: Record<string, string> = {
   "most-games": "📅",
@@ -217,18 +217,16 @@ function HeadToHeadCard({ games }: { games: ReturnType<typeof useClub>["games"] 
         )}
       </Card>
       <Sheet open={picking !== null} onClose={() => setPicking(null)} title="Choose a player">
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {names.map((name) => (
-            <button
-              key={name}
-              type="button"
-              onClick={() => { if (picking === "a") setA(name); else setB(name); setPicking(null); }}
-              className="flex flex-col items-center gap-1.5 rounded-2xl bg-[#1B1E27] p-2.5"
-            >
-              <Avatar name={name} size={40} />
-              <span className="max-w-full truncate text-xs font-semibold">{firstName(name)}</span>
-            </button>
-          ))}
+        <div className="mt-4">
+          <PickGrid
+            names={names}
+            selected={(name) => name === (picking === "a" ? left : right)}
+            onPick={(name) => {
+              if (picking === "a") setA(name);
+              else setB(name);
+              setPicking(null);
+            }}
+          />
         </div>
       </Sheet>
     </>
