@@ -199,6 +199,19 @@ export function TabHeader({ title, club, right }: { title: string; club: string;
   );
 }
 
+/** The Poker Clubs mark: a lime chip with a spade on the face. Flat colours, so many can share a page. */
+export function LogoMark({ size = 44, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" width={size} height={size} className={`flex-none ${className}`} role="img" aria-label="Poker Clubs">
+      <circle cx="32" cy="32" r="31" fill="#C8F560" />
+      <circle cx="32" cy="32" r="27.5" fill="none" stroke="#14161C" strokeWidth="5" strokeDasharray="8.6 5.8" transform="rotate(-12 32 32)" />
+      <circle cx="32" cy="32" r="21" fill="#14161C" />
+      <circle cx="32" cy="32" r="18.5" fill="none" stroke="#C8F560" strokeOpacity="0.35" strokeWidth="1" strokeDasharray="2 2.6" />
+      <path d="M32 18.5c-4.2 5.6-10.2 9-10.2 14.6 0 3.8 3 6.2 6.4 6.2 1.7 0 2.9-.75 3.5-1.65-.15 3.4-1.05 5.25-3.5 6.75h7.6c-2.45-1.5-3.35-3.35-3.5-6.75.6.9 1.8 1.65 3.5 1.65 3.4 0 6.4-2.4 6.4-6.2 0-5.6-6-9-10.2-14.6z" fill="#C8F560" />
+    </svg>
+  );
+}
+
 export function SubHeader({ title, right, onBack }: { title: string; right?: ReactNode; onBack?: () => void }) {
   const nav = useNav();
   return (

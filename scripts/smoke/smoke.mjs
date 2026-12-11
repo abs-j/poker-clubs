@@ -897,7 +897,9 @@ await check("signing in lands on Standings with the tab bar on screen", async ()
 });
 
 await check("Standings has a podium, a ranked list, months and club points", async () => {
-  // Club points are monthly, so the toggle is on a month.
+  // All time is the default; club points are monthly, so the toggle is on a month.
+  await visible('[data-testid="podium"]');
+  await tap('[data-testid^="period-"]:not([data-testid="period-ALL"])');
   await tap('[data-testid="seg-points"]');
   await visible('[data-testid="list-standings"]');
   await tap('[data-testid="seg-money"]');
@@ -935,6 +937,11 @@ await check("the leaderboard sorts by games, wins, average and return", async ()
   await tap('[data-testid="period-ALL"]');
   for (const sort of ["games", "wins", "avg", "roi", "net"]) {
     await tap(`[data-testid="sort-${sort}"]`);
+    if (sort === "avg" || sort === "roi") {
+      // Average and return rank regulars only, so a small test club may have nobody there yet.
+      await visible('[data-testid="text-regulars-note"]');
+      continue;
+    }
     expect((await count('[data-testid^="standing-"]')) >= 4, `sorting by ${sort} lost rows`);
   }
 });
