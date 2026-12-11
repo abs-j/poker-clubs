@@ -3,7 +3,10 @@ import { adminClubId, memberClubId, requireAdminSession, requireMemberSession, t
 import { isClubAdmin, resolveClubContext } from "../lib/club-access";
 import { canManageNight, LedgerPermissionError, type LedgerActor } from "../lib/ledger-permissions";
 import { liveSessionRole } from "../lib/live-activity";
-import { BankError, changeNightBank, changeSettled, getNightSettlement, loadNightForEdit, loadSettleUp, recordedSessionNumbers, settleNightsBefore } from "../lib/night-settlement";
+import { BankError, changeNightBank, changeSettled, claimPaid, getNightSettlement, loadNightForEdit, loadSettleUp, prepareReminder, recordedSessionNumbers, SettleInputError, settleNightsBefore } from "../lib/night-settlement";
+import { emailMode, sendEmail } from "../lib/email";
+import { paymentReminderMessage } from "../lib/email-templates";
+import { trustedOrigin } from "../lib/origins";
 import { recordAdminAction } from "../lib/admin-audit";
 import { commitTournamentImport, deleteTournament, getTournament, listTournaments, loadTournamentInputs, previewTournamentImport, recordTournament, updateTournament } from "../lib/club-tournaments";
 import { parseTournamentImport } from "../lib/tournament-import";
@@ -376,6 +379,94 @@ router.put("/clubs/current/nights/:id/settlement", requireMemberSession, async (
     }
     if (error instanceof Error && error.message.includes("nothing to settle")) {
       res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+});
+
+/** The viewer says they paid what they owe on a night: { claimed: true }, or takes it back with false. */
+router.post("/clubs/current/nights/:id/paid", requireMemberSession, async (req, res): Promise<void> => {
+  const actor = ledgerActor(res);
+  const id = nightIdParam(String(req.params.id));
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  if (typeof req.body?.claimed !== "boolean") {
+    res.status(400).json({ error: "Say whether you've paid." });
+    return;
+  }
+  try {
+    const settlement = id === null ? null : await claimPaid(memberClubId(res), id, actor, req.body.claimed);
+    if (!settlement) {
+      res.status(404).json({ error: "That night has no settle-up." });
+      return;
+    }
+    res.json(settlement);
+  } catch (error) {
+    if (error instanceof SettleInputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+});
+
+/** Emails a player who still owes on a night: { name }. The host, the bank or an admin; once a day per person. */
+router.post("/clubs/current/nights/:id/remind", requireMemberSession, async (req, res): Promise<void> => {
+  const actor = ledgerActor(res);
+  const id = nightIdParam(String(req.params.id));
+  const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 80) : "";
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  if (!name) {
+    res.status(400).json({ error: "Choose who to remind." });
+    return;
+  }
+  if (emailMode() === "off") {
+    res.status(503).json({ error: "Email isn't set up on this server, so reminders can't be sent." });
+    return;
+  }
+  const clubId = memberClubId(res);
+  try {
+    const reminder = id === null ? null : await prepareReminder(clubId, id, actor, name);
+    if (!reminder) {
+      res.status(404).json({ error: "That night has no settle-up." });
+      return;
+    }
+    const club = await getClubSettings(clubId);
+    const amount = new Intl.NumberFormat("en-AU", { style: "currency", currency: club.currency || "AUD" }).format(reminder.cents / 100);
+    const date = new Date(`${reminder.date}T12:00:00Z`).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+    // Only ever our own address in an emailed link (see origins.ts).
+    const origin = req.get("origin");
+    const base = (process.env.APP_URL ?? "").replace(/\/+$/, "") || (trustedOrigin(origin) ? origin : "");
+    if (!base) {
+      res.status(503).json({ error: "The site address isn't configured, so reminders can't link back." });
+      return;
+    }
+    await sendEmail(paymentReminderMessage({
+      to: reminder.to,
+      name: reminder.name,
+      amount,
+      date,
+      club: club.name,
+      bank: reminder.bank,
+      payId: reminder.bankPay?.payId ?? null,
+      payNote: reminder.bankPay?.payNote ?? null,
+      url: `${base}/dashboard`,
+    }));
+    await reminder.log();
+    res.json({ sent: true });
+  } catch (error) {
+    if (error instanceof SettleInputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    if (error instanceof LedgerPermissionError) {
+      res.status(403).json({ error: error.message });
       return;
     }
     throw error;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mineUnsettled, nightState, settleLines } from "./settle-up.ts";
+import { canRemindAgain, cleanPaymentDetails, mineUnsettled, nightState, REMIND_GAP_MS, settleLines } from "./settle-up.ts";
 import { canSettle } from "./ledger-permissions.ts";
 
 const results = [
@@ -65,4 +65,27 @@ test("the host, the bank and an admin can tick; nobody else can", () => {
   assert.equal(canSettle({ name: "Cy", isAdmin: false }, "Bo", "Ann"), false);
   assert.equal(canSettle({ name: "Cy", isAdmin: false }, "Bo", null), false);
   assert.equal(canSettle({ name: "", isAdmin: false }, "Bo", ""), false);
+});
+
+test("a claim shows only on an unsettled line that owes", () => {
+  const results = [{ playerId: 1, name: "Win", netCents: 500 }, { playerId: 2, name: "Lose", netCents: -500 }, { playerId: 3, name: "Done", netCents: -200 }];
+  const lines = settleLines(results, new Map([[3, { settledAt: new Date(), settledBy: "Bank" }]]), new Set([1, 2, 3]));
+  assert.deepEqual(lines.map((line) => [line.name, line.claimed]), [["Win", false], ["Done", false], ["Lose", true]]);
+  const mine = mineUnsettled([{ nightId: 9, date: "2026-04-01", bank: "Win", lines }], "lose");
+  assert.equal(mine.owe[0].claimed, true);
+});
+
+test("payment details are trimmed, emptied to null and length checked", () => {
+  assert.deepEqual(cleanPaymentDetails({ payId: "  0400   111 222 ", payNote: "" }), { payId: "0400 111 222", payNote: null });
+  assert.deepEqual(cleanPaymentDetails({}), { payId: null, payNote: null });
+  assert.ok("error" in cleanPaymentDetails({ payId: "x".repeat(81) }));
+  assert.ok("error" in cleanPaymentDetails({ payNote: "x".repeat(121) }));
+  assert.ok("error" in cleanPaymentDetails({ payId: 42 }));
+});
+
+test("reminders are spaced at least REMIND_GAP_MS apart", () => {
+  const now = new Date("2026-04-02T12:00:00Z");
+  assert.equal(canRemindAgain(null, now), true);
+  assert.equal(canRemindAgain(new Date(now.getTime() - REMIND_GAP_MS + 1000), now), false);
+  assert.equal(canRemindAgain(new Date(now.getTime() - REMIND_GAP_MS), now), true);
 });

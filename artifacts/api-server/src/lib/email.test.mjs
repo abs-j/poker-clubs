@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { devOutbox, emailMode, sendEmail } from "./email.ts";
-import { resetPasswordMessage, verifyEmailMessage } from "./email-templates.ts";
+import { paymentReminderMessage, resetPasswordMessage, verifyEmailMessage } from "./email-templates.ts";
 
 const withEnv = async (env, fn) => {
   const saved = {};
@@ -80,4 +80,14 @@ test("templates carry the link in both versions and escape what people typed", (
   assert.match(verifyEmailMessage({ to: "a@example.com", name: "Al", url }).subject, /Confirm your email/);
   const tricky = resetPasswordMessage({ to: "a@example.com", name: "<b>Bold</b>", url });
   assert.doesNotMatch(tricky.html, /<b>Bold<\/b>/);
+});
+
+test("the payment reminder says what is owed, to whom, and how to pay", () => {
+  const message = paymentReminderMessage({ to: "g@example.com", name: "Gil Guest", amount: "$15.00", date: "1 Apr", club: "Thursday <Club>", bank: "Pia Payer", payId: "0400 000 000", payNote: "Beem @pia", url: "https://example.com/dashboard" });
+  assert.equal(message.subject, "Thursday <Club>: you owe $15.00 from 1 Apr");
+  assert.match(message.text, /you still owe \$15\.00 to Pia/);
+  assert.match(message.text, /PayID or account: 0400 000 000\. Beem @pia/);
+  assert.match(message.html, /Thursday &lt;Club&gt;/);
+  const noDetails = paymentReminderMessage({ to: "g@example.com", name: "Gil", amount: "$5.00", date: "1 Apr", club: "C", bank: null, payId: null, payNote: null, url: "https://example.com/" });
+  assert.match(noDetails.text, /Ask the host how they'd like to be paid/);
 });

@@ -198,6 +198,28 @@ export const nightSettlements = pgTable(
   ],
 );
 
+/** A player who says they have paid what they owe on a night. The bank (or host, or an admin) confirms by ticking them settled. */
+export const settleClaims = pgTable(
+  "settle_claims",
+  {
+    id: serial("id").primaryKey(),
+    clubId: integer("club_id")
+      .notNull()
+      .references(() => clubs.id, { onDelete: "cascade" }),
+    clubSessionId: integer("club_session_id")
+      .notNull()
+      .references(() => clubSessions.id, { onDelete: "cascade" }),
+    playerId: integer("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("settle_claims_session_player_idx").on(table.clubSessionId, table.playerId),
+    index("settle_claims_club_id_idx").on(table.clubId),
+  ],
+);
+
 /** Who changed a night and when: edits, bank changes and settle ticks (and unticks). */
 export const nightEditLog = pgTable(
   "night_edit_log",

@@ -5,6 +5,8 @@ import { clubs, db, memberships, userAccounts, users } from "@workspace/db";
 import { ACTIVE_CLUB_COOKIE, identityUser, type IdentityUser } from "../lib/club-access";
 import { deleteClubData } from "../lib/club-delete";
 import { identity } from "../lib/identity";
+import { getPaymentDetails, setPaymentDetails } from "../lib/night-settlement";
+import { cleanPaymentDetails } from "../lib/settle-up";
 
 const router: IRouter = Router();
 
@@ -22,6 +24,20 @@ async function requireUser(req: Request, res: Response, next: NextFunction): Pro
   res.locals.identityUser = user;
   next();
 }
+
+/** How people pay you after a game, shown to your clubs' banks and hosts. */
+router.get("/account/payment-details", requireUser, async (_req, res): Promise<void> => {
+  res.json(await getPaymentDetails((res.locals.identityUser as IdentityUser).id));
+});
+
+router.put("/account/payment-details", requireUser, async (req, res): Promise<void> => {
+  const details = cleanPaymentDetails(req.body);
+  if ("error" in details) {
+    res.status(400).json({ error: details.error });
+    return;
+  }
+  res.json(await setPaymentDetails((res.locals.identityUser as IdentityUser).id, details));
+});
 
 /**
  * Deletes the signed-in account. The login, email and sessions go; the results the person recorded

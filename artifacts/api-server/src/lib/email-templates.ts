@@ -45,3 +45,30 @@ export function resetPasswordMessage(input: { to: string; name: string; url: str
   });
   return { to: input.to, subject: `Reset your ${appName()} password`, html, text };
 }
+
+/** A nudge from the bank or host: what is owed for a game and how to pay it. Poker Clubs never handles the money. */
+export function paymentReminderMessage(input: {
+  to: string;
+  name: string;
+  amount: string;
+  date: string;
+  club: string;
+  bank: string | null;
+  payId: string | null;
+  payNote: string | null;
+  url: string;
+}): EmailMessage {
+  const payTo = input.bank ? firstName(input.bank) : "the host";
+  const how = [input.payId ? `PayID or account: ${input.payId}` : "", input.payNote ?? ""].filter(Boolean).join(". ");
+  const { html, text } = layout({
+    heading: `You owe ${input.amount} from ${input.date}`,
+    paragraphs: [
+      `Hi ${firstName(input.name)}, a reminder from ${input.club}: you still owe ${input.amount} to ${payTo} for the game on ${input.date}.`,
+      how ? `How to pay ${payTo}: ${how}.` : `Ask ${payTo} how they'd like to be paid.`,
+      `Once you've paid, open the game and tap "I've paid" so ${payTo} can tick you off.`,
+    ],
+    button: { label: "Open Poker Clubs", url: input.url },
+    footer: `${appName()} only records results; it never handles money. You got this because ${payTo} sent a reminder.`,
+  });
+  return { to: input.to, subject: `${input.club}: you owe ${input.amount} from ${input.date}`, html, text };
+}

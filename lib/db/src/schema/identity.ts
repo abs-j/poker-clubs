@@ -11,6 +11,10 @@ export const users = pgTable("users", {
   image: text("image"),
   /** When the person ticked "I'm 18+ and agree to the Terms and Privacy Policy" at sign-up. */
   termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+  /** How people pay this person after a game (shown to the club): a PayID phone, email or ABN, or a BSB and account. */
+  payId: text("pay_id"),
+  /** Free text beside it, e.g. "Beem @sam, or cash". */
+  payNote: text("pay_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

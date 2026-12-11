@@ -10,7 +10,8 @@ export type GameNightRef = {
   id: number;
   sessionNumber: number;
   date: string;
-  source: "live" | "import" | "manual";
+  /** Admins only. */
+  source?: "live" | "import" | "manual";
 };
 
 export type GameTools = {
@@ -53,13 +54,12 @@ export async function loadGameTools(clubId: number, actor: LedgerActor): Promise
     reopenSessionNumber = night ? numbers.get(night.id) ?? null : null;
   }
 
-  const nights = actor.isAdmin
-    ? (await listClubNights(clubId)).flatMap((night) => {
-        const sessionNumber = numbers.get(night.id);
-        if (sessionNumber === undefined) return [];
-        return [{ id: night.id, sessionNumber, date: night.date, source: sourceOf(night.source) }];
-      })
-    : [];
+  // Everyone needs a night's id to open its settle-up; only admins see where it came from.
+  const nights = (await listClubNights(clubId)).flatMap((night) => {
+    const sessionNumber = numbers.get(night.id);
+    if (sessionNumber === undefined) return [];
+    return [actor.isAdmin ? { id: night.id, sessionNumber, date: night.date, source: sourceOf(night.source) } : { id: night.id, sessionNumber, date: night.date }];
+  });
 
   return { admin: actor.isAdmin, canReopen, reopenSessionNumber, nights };
 }

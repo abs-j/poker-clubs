@@ -1,7 +1,8 @@
 // You: your spot, then the club and account menus. Admin-only rows only appear for admins.
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BookOpen, ChevronRight, Database, Gem, KeyRound, LogOut, Settings, Shield, Smartphone, Repeat, UserPlus, Users } from "lucide-react";
+import { Activity, BookOpen, ChevronRight, Database, Gem, KeyRound, LogOut, Settings, Shield, Smartphone, Repeat, UserPlus, Users, Wallet } from "lucide-react";
+import { PaymentDetailsSheet } from "../pay";
 import { useInstallPrompt } from "@/hooks/use-install-prompt";
 import { installSteps } from "@/lib/install-platform";
 import { accountApi, extractInviteCode } from "@/lib/account-api";
@@ -17,6 +18,7 @@ export function YouScreen() {
   const club = useClub();
   const nav = useNav();
   const { canInstall, install, helpOpen, setHelpOpen, platform } = useInstallPrompt();
+  const [payOpen, setPayOpen] = useState(false);
   const rank = club.allTime.findIndex((row) => samePerson(row.name, club.me));
   const net = rank >= 0 ? club.allTime[rank].net : 0;
   const clubs = club.account?.clubs ?? [];
@@ -52,11 +54,13 @@ export function YouScreen() {
         <Card className="overflow-hidden py-1">
           {canInstall && <MenuRow icon={Smartphone} label="Install the app" hint="Home screen" onClick={() => void install()} testId="menu-install" />}
           {club.platformAdmin && <MenuRow icon={Activity} label="Site usage" hint="Platform" onClick={() => window.location.assign("/admin")} testId="menu-platform" />}
+          <MenuRow icon={Wallet} label="How people pay you" hint="PayID, Beem" tint="rgba(200,245,96,0.12)" color="#C8F560" onClick={() => setPayOpen(true)} testId="menu-pay" />
           <MenuRow icon={KeyRound} label="Account and password" hint={club.account?.user && !club.account.user.emailVerified ? "Confirm email" : ""} onClick={() => nav.push({ name: "account" })} testId="menu-account" />
           <MenuRow icon={Shield} label="Terms and Privacy" onClick={() => window.location.assign("/terms")} />
           <MenuRow icon={LogOut} label="Sign out" tint="rgba(255,138,101,0.12)" color="#FF8A65" danger onClick={() => void club.signOut()} testId="menu-sign-out" />
         </Card>
       </div>
+      <PaymentDetailsSheet open={payOpen} onClose={() => setPayOpen(false)} />
       <Sheet open={helpOpen} onClose={() => setHelpOpen(false)} title={steps.title} testId="sheet-install">
         <ol className="mt-4 grid gap-3">
           {steps.steps.map((step, index) => (

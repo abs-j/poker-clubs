@@ -201,7 +201,8 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
 
     const guestTools = await bodyOf(await api("/api/clubs/current/game-tools", { jar: guest }));
     assert.equal(guestTools.admin, false);
-    assert.equal(guestTools.nights.length, 0);
+    assert.ok(guestTools.nights.length > 0, "members need night ids to settle up");
+    assert.ok(guestTools.nights.every((night) => !("source" in night)), "where a night came from stays admin-only");
     const ownerTools = await bodyOf(await api("/api/clubs/current/game-tools", { jar: owner }));
     assert.equal(ownerTools.admin, true);
     assert.ok(ownerTools.nights.some((night) => night.id === january.id && night.source === "import" && night.sessionNumber === 1));
@@ -413,6 +414,55 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     assert.ok(settlement.lines.every((line) => line.settled && /bulk/.test(line.settledBy)));
     // Running it again finds nothing new.
     assert.deepEqual(await bodyOf(await api("/api/clubs/current/settle-up/history", { jar: owner, method: "POST", body: { before: "2026-02-01" } })), { nights: 0, players: 0 });
+  });
+
+  test("paying outside the app: details, I've paid, reminders and confirming a payout", async () => {
+    const owner = await newClub("Pia Payer");
+    const guest = await join(owner, "Gil Guest");
+    const outsider = await join(owner, "Oli Other");
+    const history = "Date,Player,Buy-in,Cash-out\n2026-04-01,Pia Payer,10,25\n,Gil Guest,20,5\n2026-04-08,Pia Payer,20,5\n,Gil Guest,10,25";
+    assert.equal((await api("/api/clubs/current/import", { jar: owner, method: "POST", body: { text: history } })).status, 201);
+    const nights = (await bodyOf(await api("/api/clubs/current/settle-up", { jar: owner }))).nights;
+    const owes = nights.find((night) => night.date === "2026-04-01").nightId;
+    const owed = nights.find((night) => night.date === "2026-04-08").nightId;
+    for (const id of [owes, owed]) {
+      assert.equal((await api(`/api/clubs/current/nights/${id}/bank`, { jar: owner, method: "PUT", body: { name: "Pia Payer" } })).status, 200);
+    }
+
+    // Payment details: checked, saved per account, shown to the payer as the bank's.
+    assert.equal((await api("/api/account/payment-details", { jar: owner, method: "PUT", body: { payId: "x".repeat(81) } })).status, 400);
+    const saved = await bodyOf(await api("/api/account/payment-details", { jar: owner, method: "PUT", body: { payId: " 0400 000 000 ", payNote: "Beem @pia" } }));
+    assert.deepEqual(saved, { payId: "0400 000 000", payNote: "Beem @pia" });
+    const seen = await bodyOf(await api(`/api/clubs/current/nights/${owes}/settlement`, { jar: guest }));
+    assert.deepEqual(seen.bankPay, { payId: "0400 000 000", payNote: "Beem @pia" });
+    assert.deepEqual(seen.people, [], "only those who settle see everyone's details");
+
+    // The bank can remind someone who owes, once a day; a bystander cannot.
+    const bankView = await bodyOf(await api(`/api/clubs/current/nights/${owes}/settlement`, { jar: owner }));
+    assert.equal(bankView.people.find((p) => p.name === "Gil Guest").canRemind, true);
+    assert.equal((await api(`/api/clubs/current/nights/${owes}/remind`, { jar: outsider, method: "POST", body: { name: "Gil Guest" } })).status, 403);
+    const reminded = await api(`/api/clubs/current/nights/${owes}/remind`, { jar: owner, method: "POST", body: { name: "Gil Guest" } });
+    assert.equal(reminded.status, 200, JSON.stringify(await bodyOf(reminded.clone())));
+    assert.equal((await api(`/api/clubs/current/nights/${owes}/remind`, { jar: owner, method: "POST", body: { name: "Gil Guest" } })).status, 400);
+    assert.equal((await api(`/api/clubs/current/nights/${owes}/remind`, { jar: owner, method: "POST", body: { name: "Pia Payer" } })).status, 400);
+
+    // "I've paid" waits for the bank, and is cleared once the bank ticks them off.
+    assert.equal((await api(`/api/clubs/current/nights/${owes}/paid`, { jar: owner, method: "POST", body: { claimed: true } })).status, 400, "the bank owes nothing");
+    const claimed = await bodyOf(await api(`/api/clubs/current/nights/${owes}/paid`, { jar: guest, method: "POST", body: { claimed: true } }));
+    assert.equal(claimed.lines.find((line) => line.name === "Gil Guest").claimed, true);
+    assert.equal((await bodyOf(await api("/api/clubs/current/settle-up", { jar: guest }))).mine.owe[0].claimed, true);
+    const confirmed = await bodyOf(await api(`/api/clubs/current/nights/${owes}/settlement`, { jar: owner, method: "PUT", body: { name: "Gil Guest", settled: true } }));
+    const line = confirmed.lines.find((row) => row.name === "Gil Guest");
+    assert.equal(line.settled, true);
+    assert.equal(line.claimed, false);
+    assert.ok(confirmed.log.some((entry) => entry.kind === "paid_claimed") && confirmed.log.some((entry) => entry.kind === "reminded"));
+
+    // Someone owed can confirm their own payout, but not untick it or tick anyone else.
+    assert.equal((await api(`/api/clubs/current/nights/${owed}/settlement`, { jar: guest, method: "PUT", body: { name: "Pia Payer", settled: true } })).status, 403);
+    const paidOut = await api(`/api/clubs/current/nights/${owed}/settlement`, { jar: guest, method: "PUT", body: { name: "Gil Guest", settled: true } });
+    assert.equal(paidOut.status, 200);
+    assert.equal((await bodyOf(paidOut)).lines.find((row) => row.name === "Gil Guest").settled, true);
+    assert.equal((await api(`/api/clubs/current/nights/${owed}/settlement`, { jar: guest, method: "PUT", body: { name: "Gil Guest", settled: false } })).status, 403);
   });
 
   test("editing and deleting a tournament stays inside the club", async () => {

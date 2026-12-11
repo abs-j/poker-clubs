@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { clubSessions, db, liveSessions, nightEditLog, nightSettlements, normalizeNameKey, players, sessionResults } from "@workspace/db";
-import { canSettle, hostOf, LedgerPermissionError, type LedgerActor } from "./ledger-permissions";
+import { clubSessions, db, liveSessions, nightEditLog, nightSettlements, normalizeNameKey, players, sessionResults, settleClaims, users } from "@workspace/db";
+import { canSettle, hostOf, LedgerPermissionError, samePerson, type LedgerActor } from "./ledger-permissions";
 import { syncClosedLiveSessions } from "./club-sessions";
-import { mineUnsettled, nightState, settleLines, type NightSettlementState, type SettleLine, type SettledMark } from "./settle-up";
+import { canRemindAgain, mineUnsettled, nightState, settleLines, type NightSettlementState, type PaymentDetails, type SettleLine, type SettledMark } from "./settle-up";
 
 type TrackedNight = {
   nightId: number;
@@ -23,6 +23,10 @@ export type NightSettlement = {
   bankName: string | null;
   /** Whether the viewer may tick players off: the host, the bank or an admin. */
   canSettle: boolean;
+  /** How to pay the bank, when the bank has an account with details saved. */
+  bankPay: PaymentDetails | null;
+  /** Per player, for whoever settles: how to pay them and whether a reminder can reach them. Empty for everyone else. */
+  people: Array<{ name: string; pay: PaymentDetails | null; canRemind: boolean }>;
   state: NightSettlementState;
   /** Amounts were changed after someone was ticked settled, so the ticks may be stale. */
   flagged: boolean;
@@ -58,7 +62,7 @@ async function loadTrackedNights(clubId: number, onlyNightId?: number): Promise<
   if (nights.length === 0) return [];
 
   const ids = nights.map((night) => night.id);
-  const [results, marks, flags] = await Promise.all([
+  const [results, marks, flags, claimRows] = await Promise.all([
     db
       .select({
         sessionId: sessionResults.sessionId,
@@ -84,6 +88,10 @@ async function loadTrackedNights(clubId: number, onlyNightId?: number): Promise<
       .select({ sessionId: nightEditLog.clubSessionId })
       .from(nightEditLog)
       .where(and(eq(nightEditLog.clubId, clubId), eq(nightEditLog.kind, "amounts_after_settled"), inArray(nightEditLog.clubSessionId, ids))),
+    db
+      .select({ sessionId: settleClaims.clubSessionId, playerId: settleClaims.playerId })
+      .from(settleClaims)
+      .where(and(eq(settleClaims.clubId, clubId), inArray(settleClaims.clubSessionId, ids))),
   ]);
   const flagged = new Set(flags.map((row) => row.sessionId));
 
@@ -101,7 +109,7 @@ async function loadTrackedNights(clubId: number, onlyNightId?: number): Promise<
       hostName: night.startedBy ? hostOf({ hostName: night.hostName, startedBy: night.startedBy }) : "",
       bank: night.bank ?? night.liveBank ?? null,
       flagged: flagged.has(night.id),
-      lines: settleLines(rows, marked),
+      lines: settleLines(rows, marked, new Set(claimRows.filter((claim) => claim.sessionId === night.id).map((claim) => claim.playerId))),
     };
   });
 }
@@ -150,13 +158,34 @@ async function loadLog(clubId: number, nightId: number): Promise<NightLogEntry[]
   return rows.map((row) => ({ ...row, at: row.at.toISOString() }));
 }
 
-function present(night: TrackedNight, actor: LedgerActor, log: NightLogEntry[]): NightSettlement {
+/** Saved payment details and whether each named player has an account email, for one club. */
+async function accountsFor(clubId: number, names: string[]): Promise<Map<string, { pay: PaymentDetails | null; email: string | null }>> {
+  const keys = [...new Set(names.map((name) => normalizeNameKey(name)).filter(Boolean))];
+  if (keys.length === 0) return new Map();
+  const rows = await db
+    .select({ nameKey: players.nameKey, payId: users.payId, payNote: users.payNote, email: users.email })
+    .from(players)
+    .innerJoin(users, eq(users.id, players.userId))
+    .where(and(eq(players.clubId, clubId), inArray(players.nameKey, keys)));
+  return new Map(rows.map((row) => [row.nameKey, { pay: row.payId || row.payNote ? { payId: row.payId, payNote: row.payNote } : null, email: row.email }]));
+}
+
+async function present(clubId: number, night: TrackedNight, actor: LedgerActor, log: NightLogEntry[]): Promise<NightSettlement> {
+  const settles = canSettle(actor, night.hostName, night.bank);
+  const accounts = await accountsFor(clubId, [...night.lines.map((line) => line.name), ...(night.bank ? [night.bank] : [])]);
+  const account = (name: string) => accounts.get(normalizeNameKey(name));
   return {
     nightId: night.nightId,
     date: night.date,
     hostName: night.hostName,
     bankName: night.bank,
-    canSettle: canSettle(actor, night.hostName, night.bank),
+    canSettle: settles,
+    bankPay: night.bank ? account(night.bank)?.pay ?? null : null,
+    people: settles
+      ? night.lines
+          .filter((line) => line.netCents !== 0)
+          .map((line) => ({ name: line.name, pay: account(line.name)?.pay ?? null, canRemind: line.netCents < 0 && !line.settled && !!account(line.name)?.email }))
+      : [],
     state: nightState(night.lines),
     flagged: night.flagged,
     lines: night.lines,
@@ -167,7 +196,7 @@ function present(night: TrackedNight, actor: LedgerActor, log: NightLogEntry[]):
 /** One night's settle list, or null when the night does not exist in this club or is not tracked. */
 export async function getNightSettlement(clubId: number, nightId: number, actor: LedgerActor): Promise<NightSettlement | null> {
   const [night] = await loadTrackedNights(clubId, nightId);
-  return night ? present(night, actor, await loadLog(clubId, nightId)) : null;
+  return night ? present(clubId, night, actor, await loadLog(clubId, nightId)) : null;
 }
 
 export type SettleChange = { name: string; settled: boolean } | { all: true; settled: boolean };
@@ -176,7 +205,10 @@ export type SettleChange = { name: string; settled: boolean } | { all: true; set
 export async function changeSettled(clubId: number, nightId: number, actor: LedgerActor, change: SettleChange): Promise<NightSettlement | null> {
   const [night] = await loadTrackedNights(clubId, nightId);
   if (!night) return null;
-  if (!canSettle(actor, night.hostName, night.bank)) {
+  // The person being paid can confirm they got it; everything else is for the host, the bank or an admin.
+  const ownPayout = !("all" in change) && change.settled && samePerson(actor.name, change.name)
+    && night.lines.some((line) => samePerson(line.name, change.name) && line.netCents > 0);
+  if (!ownPayout && !canSettle(actor, night.hostName, night.bank)) {
     throw new LedgerPermissionError("Only the host, the bank or an admin can tick people off.");
   }
   const targets = "all" in change
@@ -198,6 +230,9 @@ export async function changeSettled(clubId: number, nightId: number, actor: Ledg
           .delete(nightSettlements)
           .where(and(eq(nightSettlements.clubId, clubId), eq(nightSettlements.clubSessionId, nightId), inArray(nightSettlements.playerId, playerIds)));
       }
+      await tx
+        .delete(settleClaims)
+        .where(and(eq(settleClaims.clubId, clubId), eq(settleClaims.clubSessionId, nightId), inArray(settleClaims.playerId, playerIds)));
       await tx.insert(nightEditLog).values({
         clubId,
         clubSessionId: nightId,
@@ -208,7 +243,7 @@ export async function changeSettled(clubId: number, nightId: number, actor: Ledg
     });
   }
   const [updated] = await loadTrackedNights(clubId, nightId);
-  return updated ? present(updated, actor, await loadLog(clubId, nightId)) : null;
+  return updated ? present(clubId, updated, actor, await loadLog(clubId, nightId)) : null;
 }
 
 export class BankError extends Error {}
@@ -298,4 +333,74 @@ export async function settleNightsBefore(clubId: number, actor: LedgerActor, bef
     }
   });
   return { nights: touchedNights, players: touchedPlayers };
+}
+
+export class SettleInputError extends Error {}
+
+/** The viewer says they paid what they owe on a night (or takes it back). The bank confirms by ticking them off. */
+export async function claimPaid(clubId: number, nightId: number, actor: LedgerActor, claimed: boolean): Promise<NightSettlement | null> {
+  const [night] = await loadTrackedNights(clubId, nightId);
+  if (!night) return null;
+  const line = night.lines.find((candidate) => samePerson(candidate.name, actor.name));
+  if (!line || line.netCents >= 0) throw new SettleInputError("You don't owe anything on this game.");
+  if (line.settled) throw new SettleInputError("You're already settled for this game.");
+  await db.transaction(async (tx) => {
+    if (claimed) {
+      await tx.insert(settleClaims).values({ clubId, clubSessionId: nightId, playerId: line.playerId }).onConflictDoNothing({ target: [settleClaims.clubSessionId, settleClaims.playerId] });
+    } else {
+      await tx.delete(settleClaims).where(and(eq(settleClaims.clubId, clubId), eq(settleClaims.clubSessionId, nightId), eq(settleClaims.playerId, line.playerId)));
+    }
+    await tx.insert(nightEditLog).values({
+      clubId,
+      clubSessionId: nightId,
+      kind: claimed ? "paid_claimed" : "paid_unclaimed",
+      summary: claimed ? `${line.name} says they paid.` : `${line.name} took back "I've paid".`,
+      by: actor.name,
+    });
+  });
+  return getNightSettlement(clubId, nightId, actor);
+}
+
+/**
+ * Who a reminder goes to, for the host, the bank or an admin: a player who still owes on the night and has an
+ * account. At most one reminder per person per night in REMIND_GAP_MS. Logged on the night.
+ */
+export async function prepareReminder(clubId: number, nightId: number, actor: LedgerActor, name: string, now = new Date()) {
+  const [night] = await loadTrackedNights(clubId, nightId);
+  if (!night) return null;
+  if (!canSettle(actor, night.hostName, night.bank)) throw new LedgerPermissionError("Only the host, the bank or an admin can send reminders.");
+  const line = night.lines.find((candidate) => samePerson(candidate.name, name));
+  if (!line || line.netCents >= 0 || line.settled) throw new SettleInputError("They don't owe anything on this game.");
+  const accounts = await accountsFor(clubId, [line.name, ...(night.bank ? [night.bank] : [])]);
+  const email = accounts.get(normalizeNameKey(line.name))?.email;
+  if (!email) throw new SettleInputError(`${line.name} has no account yet, so there's nowhere to send a reminder.`);
+  const summary = `Reminder sent to ${line.name}.`;
+  const [last] = await db
+    .select({ at: nightEditLog.at })
+    .from(nightEditLog)
+    .where(and(eq(nightEditLog.clubId, clubId), eq(nightEditLog.clubSessionId, nightId), eq(nightEditLog.kind, "reminded"), eq(nightEditLog.summary, summary)))
+    .orderBy(desc(nightEditLog.at))
+    .limit(1);
+  if (!canRemindAgain(last?.at ?? null, now)) throw new SettleInputError(`${line.name} was reminded in the last day.`);
+  return {
+    to: email,
+    name: line.name,
+    cents: -line.netCents,
+    date: night.date,
+    bank: night.bank,
+    bankPay: night.bank ? accounts.get(normalizeNameKey(night.bank))?.pay ?? null : null,
+    /** Call after the email went out. */
+    log: () => db.insert(nightEditLog).values({ clubId, clubSessionId: nightId, kind: "reminded", summary, by: actor.name }),
+  };
+}
+
+/** The signed-in person's saved payment details. */
+export async function getPaymentDetails(userId: string): Promise<PaymentDetails> {
+  const [row] = await db.select({ payId: users.payId, payNote: users.payNote }).from(users).where(eq(users.id, userId)).limit(1);
+  return { payId: row?.payId ?? null, payNote: row?.payNote ?? null };
+}
+
+export async function setPaymentDetails(userId: string, details: PaymentDetails): Promise<PaymentDetails> {
+  await db.update(users).set({ payId: details.payId, payNote: details.payNote, updatedAt: new Date() }).where(eq(users.id, userId));
+  return details;
 }
