@@ -860,11 +860,14 @@ const back = async (on = page) => {
   await sleep(300);
 };
 
-// Finishing with a gap needs a choice: the jackpot when money is left over, otherwise keep it as entered.
+// Finishing with a gap needs a choice: the jackpot when money is left over, otherwise take the
+// shortfall off every player who cashed out (shared evenly).
 async function chooseGap() {
   await sleep(300);
   if (await page.$('[data-testid="gap-jackpot"]')) await tap('[data-testid="gap-jackpot"]');
-  else if (await page.$('[data-testid="gap-none"]')) await tap('[data-testid="gap-none"]');
+  else if (await page.$('[data-testid="gap-takers"]')) {
+    for (const chip of await page.$$('[data-testid="gap-takers"] button')) await chip.click();
+  }
 }
 
 async function home(on = page) {

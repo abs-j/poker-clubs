@@ -247,7 +247,7 @@ export type SettleUpSummary = {
 
 export const accountApi = {
   /** Host or admin: what to do with a gap in tonight's ledger when it closes. */
-  setLedgerResolution: (choice: BalanceChoice) => request<{ mode: string; direction: string; cents: number }>("/api/clubs/current/ledger/resolution", send("PUT", choice)),
+  setLedgerResolution: (choice: RecordBalanceChoice) => request<{ mode: string; direction: string; cents: number }>("/api/clubs/current/ledger/resolution", send("PUT", choice)),
   /** Who is hosting the open night, or the latest closed one, and whether the viewer can run it. */
   liveSessionRole: () => request<LiveSessionRole>("/api/poker/live-session/role", { cache: "no-store" }),
   setLiveHost: (name: string) => request<LiveSessionRole>("/api/poker/live-session/host", send("POST", { name })),

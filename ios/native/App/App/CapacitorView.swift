@@ -15,6 +15,11 @@ final class PokerClubsViewController: CAPBridgeViewController {
           if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
           m.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover');
           document.documentElement.classList.add('native-app');
+          // Scroll inside #root, not the web view, so fixed bars stay put (index.css has the same rules).
+          var style = document.createElement('style');
+          style.textContent = 'html.native-app, html.native-app body { height: 100%; overflow: hidden; }' +
+            ' html.native-app #root { height: 100%; overflow-y: auto; overscroll-behavior: none; }';
+          document.head.appendChild(style);
         })();
         """
         webView.configuration.userContentController.addUserScript(

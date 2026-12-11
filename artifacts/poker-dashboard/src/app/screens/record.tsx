@@ -15,6 +15,7 @@ import {
 } from "@workspace/api-client-react";
 import { BookOpen, ChevronRight, Coins, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Trophy, UserPlus, Users } from "lucide-react";
 import { accountApi, type BalanceChoice } from "@/lib/account-api";
+import { splitShortfall } from "@/lib/shortfall";
 import { clubToday } from "@/lib/club-format";
 import { useClub } from "../data";
 import { dayLabel, errorText, firstName, money, nameKey, plural, round2, samePerson } from "../format";
@@ -337,15 +338,19 @@ export function AddNameSheet({ open, onClose, onAdd, title, suggestions = [], li
 
 // ------------------------------------------------------------------ live cash game
 
-type Seat = { name: string; buyIns: number; cashOuts: number; entries: LiveActivityEntry[] };
+/** `out` is true once they have a cash-out entry, even one for 0. */
+type Seat = { name: string; buyIns: number; cashOuts: number; out: boolean; entries: LiveActivityEntry[] };
 
 function seatsOf(snapshot: LiveActivitySnapshot | undefined): Seat[] {
   if (!snapshot) return [];
   const entries = snapshot.entries.slice().sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
   return snapshot.playerSummaries
-    .map((row) => ({ name: row.playerName, buyIns: row.buyIns, cashOuts: row.cashOuts, entries: entries.filter((e) => samePerson(e.memberName, row.playerName)) }))
+    .map((row) => {
+      const mine = entries.filter((e) => samePerson(e.memberName, row.playerName));
+      return { name: row.playerName, buyIns: row.buyIns, cashOuts: row.cashOuts, out: mine.some((e) => e.action === "cash_out"), entries: mine };
+    })
     .filter((seat) => seat.buyIns > 0 || seat.cashOuts > 0)
-    .sort((a, b) => (a.cashOuts > 0 ? 1 : 0) - (b.cashOuts > 0 ? 1 : 0) || a.name.localeCompare(b.name));
+    .sort((a, b) => Number(a.out) - Number(b.out) || a.name.localeCompare(b.name));
 }
 
 export function LiveScreen() {
@@ -425,7 +430,7 @@ export function LiveScreen() {
           </div>
           {seats.map((seat, index) => (
             <button key={seat.name} type="button" onClick={() => canManage && setPlayer(seat.name)} className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center" style={seatPos(index, seats.length)}>
-              <Avatar name={seat.name} size={38} dim={seat.cashOuts > 0} ring={seat.cashOuts > 0 ? undefined : "#C8F560"} />
+              <Avatar name={seat.name} size={38} dim={seat.out} ring={seat.out ? undefined : "#C8F560"} />
               <span className="mt-1 rounded-full bg-black/50 px-1.5 text-[10px] font-semibold">{firstName(seat.name)}</span>
             </button>
           ))}
@@ -439,15 +444,15 @@ export function LiveScreen() {
           {seats.map((seat) => (
             <div key={seat.name} className="card flex items-center gap-3 rounded-[18px] py-2.5 pl-3 pr-2.5">
               <button type="button" disabled={!canManage} onClick={() => setPlayer(seat.name)} className="flex min-w-0 flex-1 items-center gap-3 text-left" data-testid={`live-player-${seat.name}`}>
-                <Avatar name={seat.name} size={38} dim={seat.cashOuts > 0} />
+                <Avatar name={seat.name} size={38} dim={seat.out} />
                 <span className="min-w-0">
                   <span className="block truncate text-[15px] font-semibold">{seat.name}</span>
                   <span className="num block text-xs text-muted-foreground">
-                    in {money(seat.buyIns)}{seat.cashOuts > 0 ? ` · out ${money(seat.cashOuts)}` : seat.entries.filter((e) => e.action === "buy_in").length > 1 ? ` · ${seat.entries.filter((e) => e.action === "buy_in").length} buy-ins` : ""}
+                    in {money(seat.buyIns)}{seat.out ? ` · out ${money(seat.cashOuts)}` : seat.entries.filter((e) => e.action === "buy_in").length > 1 ? ` · ${seat.entries.filter((e) => e.action === "buy_in").length} buy-ins` : ""}
                   </span>
                 </span>
               </button>
-              {seat.cashOuts > 0 ? (
+              {seat.out ? (
                 <span className={`disp num px-2 font-bold ${seat.cashOuts - seat.buyIns >= 0 ? "text-lime" : "text-coral"}`}>{money(seat.cashOuts - seat.buyIns, true)}</span>
               ) : canManage ? (
                 <button type="button" disabled={busy} onClick={() => void log(seat.name, "buy_in", buyIn)} data-testid={`rebuy-${seat.name}`} className="h-11 rounded-[13px] bg-[#1E212B] px-3.5 text-sm font-bold">+{money(buyIn)}</button>
@@ -534,13 +539,13 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
   const last = seat?.entries[seat.entries.length - 1];
   const act = (action: "buy_in" | "cash_out") =>
     run(async () => {
-      if (!(value > 0)) throw new Error(action === "cash_out" ? "Enter what they cashed out with." : "Enter an amount.");
+      if (action === "cash_out" ? amount.trim() === "" || !(value >= 0) : !(value > 0)) throw new Error(action === "cash_out" ? "Enter what they cashed out with (0 if they busted)." : "Enter an amount.");
       live.set(await createPokerLiveActivity({ action, amount: round2(value), attributedPlayer: name }));
       toast(`${firstName(name)} ${action === "buy_in" ? "bought in" : "cashed out"} ${money(value)}`);
       onClose();
     });
   return (
-    <Sheet open onClose={onClose} title={name} avatar={name} line={seat ? `In ${money(seat.buyIns)}${seat.cashOuts ? ` · out ${money(seat.cashOuts)}` : " · playing"}` : ""} testId="sheet-player">
+    <Sheet open onClose={onClose} title={name} avatar={name} line={seat ? `In ${money(seat.buyIns)}${seat.out ? ` · out ${money(seat.cashOuts)}` : " · playing"}` : ""} testId="sheet-player">
       <MoneyInput id="player-amount" label="Amount" value={amount} onChange={setAmount} big testId="input-amount" autoFocus />
       <div className="mt-2.5 flex gap-2">
         {[defaultBuyIn, defaultBuyIn * 2, ...(seat ? [round2(seat.buyIns)] : [])].filter((v, i, a) => v > 0 && a.indexOf(v) === i).map((v) => (
@@ -597,27 +602,33 @@ function FinishSheet({ open, onClose, snapshot, seats }: { open: boolean; onClos
   const toast = useToast();
   const { busy, error, run } = useBusy();
   const [mode, setMode] = useState<BalanceChoice["mode"] | null>(null);
-  const [taker, setTaker] = useState("");
+  const [takers, setTakers] = useState<string[]>([]);
   const gap = round2(snapshot.totals.buyIns - snapshot.totals.cashOuts);
-  const notOut = seats.filter((s) => s.cashOuts === 0);
+  const notOut = seats.filter((s) => !s.out);
   const over = gap > 0;
   const options: Array<{ id: BalanceChoice["mode"]; label: string; body: string }> = gap === 0 ? [] : over
     ? [
         { id: "jackpot", label: "Put it in the jackpot", body: `${money(gap)} goes into the bad beat jackpot.` },
         { id: "none", label: "Save with the gap", body: "Keep the numbers exactly as entered." },
       ]
-    : [
-        { id: "player", label: "Take it off one player", body: "The person who was overpaid gives it back." },
-        { id: "split", label: "Share it across cash-outs", body: "Everyone who cashed out gives back a little." },
-        { id: "none", label: "Save with the gap", body: "Keep the numbers exactly as entered." },
-      ];
+    : [];
+  // A shortfall always comes off the players the host picks, shared evenly between them.
+  const toggleTaker = (name: string) => setTakers((list) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]));
+  const deductions = !over && gap !== 0
+    ? splitShortfall(Math.round(-gap * 100), seats.filter((s) => takers.includes(s.name)).map((s) => ({ name: s.name, cashOutCents: Math.round(s.cashOuts * 100) })))
+    : null;
 
   const finish = () =>
     run(async () => {
       if (gap !== 0) {
-        if (!mode) throw new Error("Choose what to do with the difference first.");
-        if (mode === "player" && !taker) throw new Error("Pick who it comes off.");
-        await accountApi.setLedgerResolution(mode === "player" ? { mode, name: taker } : ({ mode } as BalanceChoice));
+        if (over) {
+          if (!mode) throw new Error("Choose what to do with the difference first.");
+          await accountApi.setLedgerResolution({ mode } as BalanceChoice);
+        } else {
+          if (takers.length === 0) throw new Error("Pick who it comes off.");
+          if (!deductions) throw new Error("They cashed out less than that between them. Pick more players.");
+          await accountApi.setLedgerResolution({ mode: "custom", deductions });
+        }
       }
       const result = await endPokerLiveSession();
       live.set(result.snapshot);
@@ -641,7 +652,7 @@ function FinishSheet({ open, onClose, snapshot, seats }: { open: boolean; onClos
           <p className="mt-4 text-sm">
             {over ? <><b>{money(gap)}</b> is still on the table: more came in than went out.</> : <><b>{money(-gap)}</b> more was paid out than came in.</>}
           </p>
-          <div className="mt-3 grid gap-2" role="radiogroup" aria-label="What to do with the difference">
+          {over && <div className="mt-3 grid gap-2" role="radiogroup" aria-label="What to do with the difference">
             {options.map((option) => (
               <button key={option.id} type="button" role="radio" aria-checked={mode === option.id} data-testid={`gap-${option.id}`} onClick={() => setMode(option.id)} className="flex items-start gap-3 rounded-2xl border p-3.5 text-left" style={{ borderColor: mode === option.id ? "#C8F560" : "rgba(255,255,255,0.08)", background: mode === option.id ? "rgba(200,245,96,0.06)" : "transparent" }}>
                 <span className={`mt-0.5 h-5 w-5 flex-none rounded-full border-2 ${mode === option.id ? "border-lime bg-lime" : "border-[#3A3E4A]"}`} />
@@ -651,11 +662,17 @@ function FinishSheet({ open, onClose, snapshot, seats }: { open: boolean; onClos
                 </span>
               </button>
             ))}
-          </div>
-          {mode === "player" && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {seats.filter((s) => s.cashOuts > 0).map((s) => <button key={s.name} type="button" className="chip" aria-pressed={taker === s.name} onClick={() => setTaker(s.name)}>{firstName(s.name)}</button>)}
-            </div>
+          </div>}
+          {!over && (
+            <>
+              <p className="mt-3 text-xs text-muted-foreground">Who gives it back? Pick one or more; it's shared evenly.</p>
+              <div className="mt-2 flex flex-wrap gap-1.5" data-testid="gap-takers">
+                {seats.filter((s) => s.cashOuts > 0).map((s) => <button key={s.name} type="button" className="chip" aria-pressed={takers.includes(s.name)} onClick={() => toggleTaker(s.name)}>{firstName(s.name)}</button>)}
+              </div>
+              {deductions && deductions.length > 0 && (
+                <p className="mt-2 text-xs text-muted-foreground">{deductions.map((d) => `${firstName(d.name)} −${money(d.cents / 100)}`).join(" · ")}</p>
+              )}
+            </>
           )}
         </>
       )}
@@ -738,7 +755,7 @@ function EditEntrySheet({ entry, reasons, onClose }: { entry: LiveActivityEntry;
   const save = () =>
     run(async () => {
       const value = Number(amount);
-      if (!(value > 0)) throw new Error("Enter an amount above zero.");
+      if (action === "cash_out" ? amount.trim() === "" || !(value >= 0) : !(value > 0)) throw new Error(action === "cash_out" ? "Enter the cash-out (0 if they busted)." : "Enter an amount above zero.");
       if (!reason.trim()) throw new Error("Say why you're changing it. The reason is kept.");
       live.set(await updatePokerLiveActivity(entry.eventId, { action, amount: round2(value), attributedPlayer: entry.memberName, comment: reason.trim() }));
       toast("Entry changed");

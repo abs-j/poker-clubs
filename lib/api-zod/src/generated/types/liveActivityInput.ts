@@ -9,7 +9,10 @@ import type { LiveActivityInputAction } from './liveActivityInputAction';
 
 export interface LiveActivityInput {
   action: LiveActivityInputAction;
-  /** @exclusiveMinimum 0 */
+  /**
+     * Zero is allowed only for a cash-out (the player left with nothing).
+     * @minimum 0
+     */
   amount: number;
   /**
      * Optional player receiving the attribution; the authenticated member remains the audit actor.

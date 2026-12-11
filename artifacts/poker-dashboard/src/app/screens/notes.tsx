@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Camera, Check, Plus, Wand2 } from "lucide-react";
 import { accountApi, type RecordBalanceChoice } from "@/lib/account-api";
+import { splitShortfall } from "@/lib/shortfall";
 import { clubToday } from "@/lib/club-format";
 import { parseNightNotes } from "@/lib/night-notes";
 import { useClub } from "../data";
@@ -33,7 +34,7 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
   const [jackpot, setJackpot] = useState("");
   const [edit, setEdit] = useState<number | null>(null);
   const [mode, setMode] = useState<RecordBalanceChoice["mode"] | null>(null);
-  const [taker, setTaker] = useState("");
+  const [takers, setTakers] = useState<string[]>([]);
   const [reading, setReading] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
 
@@ -82,12 +83,20 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
   }, [list, jackpot]);
   const balanced = Math.abs(totals.gap) < 0.005;
 
-  // While editing, a gap is closed in the night itself: into the jackpot, or off one player.
+  // A shortfall comes off the players picked, shared evenly between them.
+  const toggleTaker = (name: string) => setTakers((picked) => (picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name]));
+  const deductions = totals.gap < 0
+    ? splitShortfall(Math.round(-totals.gap * 100), list.filter((r) => takers.includes(r.name)).map((r) => ({ name: r.name, cashOutCents: Math.round(num(r.cashOut) * 100) })))
+    : null;
+
+  // While editing, a gap is closed in the night itself: into the jackpot, or off the picked players.
   const fixForEdit = () => {
     if (totals.gap > 0) setJackpot(String(round2(num(jackpot) + totals.gap)));
-    else if (taker) {
-      const index = list.findIndex((r) => r.name === taker);
-      if (index >= 0) updateRow(index, { adjustment: String(round2(num(list[index].adjustment) + totals.gap)), adjustmentNote: "Balances the night" });
+    else if (deductions) {
+      setRows(list.map((r) => {
+        const d = deductions.find((row) => row.name === r.name);
+        return d ? { ...r, adjustment: String(round2(num(r.adjustment) - d.cents / 100)), adjustmentNote: "Balances the night" } : r;
+      }));
     }
   };
 
@@ -107,9 +116,14 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
       }
       let resolution: RecordBalanceChoice | null = null;
       if (!balanced) {
-        if (!mode) throw new Error("Choose what to do with the difference first.");
-        if (mode === "player" && !taker) throw new Error("Pick who it comes off.");
-        resolution = mode === "player" ? { mode, name: taker } : ({ mode } as RecordBalanceChoice);
+        if (over) {
+          if (!mode) throw new Error("Choose what to do with the difference first.");
+          resolution = { mode } as RecordBalanceChoice;
+        } else {
+          if (takers.length === 0) throw new Error("Pick who it comes off.");
+          if (!deductions) throw new Error("They cashed out less than that between them. Pick more players.");
+          resolution = { mode: "custom", deductions };
+        }
       }
       await accountApi.recordNight({ date, notes: note, players, jackpot: jackpot || undefined, resolution });
       await club.refresh();
@@ -125,7 +139,14 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
   const over = totals.gap > 0;
   const options: Array<{ id: RecordBalanceChoice["mode"]; label: string }> = over
     ? [{ id: "jackpot", label: `Put ${money(totals.gap)} in the jackpot` }, { id: "none", label: "Save with the gap" }]
-    : [{ id: "player", label: "Take it off one player" }, { id: "split", label: "Share it across cash-outs" }, { id: "none", label: "Save with the gap" }];
+    : [];
+  const takerChips = (
+    <>
+      <p className="mt-3 text-xs text-muted-foreground">Who gives it back? Pick one or more; it's shared evenly.</p>
+      <div className="mt-2 flex flex-wrap gap-1.5" data-testid="notes-gap-takers">{list.filter((r) => num(r.cashOut) > 0).map((r) => <button key={r.name} type="button" className="chip" aria-pressed={takers.includes(r.name)} onClick={() => toggleTaker(r.name)}>{firstName(r.name)}</button>)}</div>
+      {deductions && deductions.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{deductions.map((d) => `${firstName(d.name)} −${money(d.cents / 100)}`).join(" · ")}</p>}
+    </>
+  );
 
   return (
     <div className="screen-enter">
@@ -188,21 +209,19 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
             <p className="text-sm">{over ? <><b>{money(totals.gap)}</b> more came in than went out.</> : <><b>{money(-totals.gap)}</b> more went out than came in.</>}</p>
             {editing ? (
               <>
-                {!over && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">{list.filter((r) => num(r.cashOut) > 0).map((r) => <button key={r.name} type="button" className="chip" aria-pressed={taker === r.name} onClick={() => setTaker(r.name)}>{firstName(r.name)}</button>)}</div>
-                )}
-                <button type="button" className="btn btn-s btn-sm mt-3 w-full" disabled={!over && !taker} onClick={fixForEdit}>{over ? `Put ${money(totals.gap)} in the jackpot` : taker ? `Take ${money(-totals.gap)} off ${firstName(taker)}` : "Pick who it comes off"}</button>
+                {!over && takerChips}
+                <button type="button" className="btn btn-s btn-sm mt-3 w-full" disabled={!over && !deductions} onClick={fixForEdit}>{over ? `Put ${money(totals.gap)} in the jackpot` : deductions ? `Take ${money(-totals.gap)} off ${deductions.map((d) => firstName(d.name)).join(", ")}` : "Pick who it comes off"}</button>
               </>
             ) : (
               <>
-                <div className="mt-3 grid gap-2" role="radiogroup" aria-label="What to do with the difference">
+                {over && <div className="mt-3 grid gap-2" role="radiogroup" aria-label="What to do with the difference">
                   {options.map((o) => (
                     <button key={o.id} type="button" role="radio" aria-checked={mode === o.id} data-testid={`notes-gap-${o.id}`} onClick={() => setMode(o.id)} className="flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm font-semibold" style={{ borderColor: mode === o.id ? "#C8F560" : "rgba(255,255,255,0.08)" }}>
                       <span className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${mode === o.id ? "border-lime bg-lime text-background" : "border-[#3A3E4A]"}`}>{mode === o.id && <Check className="h-3 w-3" strokeWidth={3} />}</span>{o.label}
                     </button>
                   ))}
-                </div>
-                {mode === "player" && <div className="mt-3 flex flex-wrap gap-1.5">{list.filter((r) => num(r.cashOut) > 0).map((r) => <button key={r.name} type="button" className="chip" aria-pressed={taker === r.name} onClick={() => setTaker(r.name)}>{firstName(r.name)}</button>)}</div>}
+                </div>}
+                {!over && takerChips}
               </>
             )}
           </Card>
