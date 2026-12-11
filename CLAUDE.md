@@ -9,7 +9,7 @@ Publishing it on Replit stays the user's step.
 
 ## State
 
-On 8 Dec 2026 the site was rebuilt phone-first around recording games and seeing results (`docs/REDESIGN.md`): three tabs, one dark theme. Badges, Wrapped, share cards and recaps were removed from the UI (their data stays). The public `/demo` build remains (`docs/DEMO.md`). MVP-ready. Phases 1 to 5 are done: multi-club data, accounts and invites, native results and CSV/Sheet import,
+On 8 Dec 2026 the site was rebuilt phone-first around recording games and seeing results (`docs/REDESIGN.md`): three tabs, one dark theme. Wrapped, share cards and recaps were removed from the UI (their data stays); badges, club buzz, trends, head-to-head, tournament standings and the sortable leaderboard came back on 9 Dec. The public `/demo` build remains (`docs/DEMO.md`). MVP-ready. Phases 1 to 5 are done: multi-club data, accounts and invites, native results and CSV/Sheet import,
 club settings and points rules, years, tournaments, email (Resend), Terms/Privacy, account and club deletion,
 CSV export. Pushed to the private repo `abs-j/poker-clubs` as one clean commit; the old 234-commit Monash-derived
 history exists only on the local branch `full-history` (it contains Monash screenshots; don't push it public).
@@ -45,7 +45,7 @@ End-to-end: `scripts/smoke/smoke.mjs` (run it from a folder with `puppeteer-core
 site running against an empty or throwaway database; it creates its own accounts and clubs:
 `SMOKE_BASE_URL=http://localhost:5173 CHROME_PATH=<chrome> node scripts/smoke/smoke.mjs`.
 CI (`.github/workflows/ci.yml`) does this on every push.
-Last local run (1 Nov 2026): 125 API tests, 104 dashboard tests, typecheck clean, smoke 56/56.
+Last local run (9 Dec 2026): 137 API tests, 91 dashboard tests, typecheck clean, smoke 54/54.
 
 ## Things that bit before
 

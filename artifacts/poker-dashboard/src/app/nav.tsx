@@ -21,7 +21,9 @@ export type Route =
   | { name: "data" }
   | { name: "jackpot" }
   | { name: "clubs" }
-  | { name: "account" };
+  | { name: "account" }
+  | { name: "trends" }
+  | { name: "tourneyStandings" };
 
 type Nav = {
   route: Route;

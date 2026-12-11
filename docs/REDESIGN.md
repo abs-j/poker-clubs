@@ -33,7 +33,22 @@ gesture works. Old links `?view=live` and `?view=sessions` open Record and Games
   transaction. A game that was saved and then reopened is refused (409): finish it again, or delete it from Games.
 - Tournament top-ups: set the amount at setup, then "+$X" on a player still in. Prize maths mirror the server.
 
+## Brought back (9 Dec 2026)
+
+After launch these returned in the new style (`src/app/insights.tsx`, `src/app/charts.tsx`, `src/app/screens/trends.tsx`;
+`lib/achievements.ts` and `lib/career.ts` restored with their tests):
+
+- Standings: your last game, a leaderboard sortable by net, games, wins, average and return (with bars), badge emoji on
+  rows, tapping a row in Club points opens that player's points breakdown, the month's highlights, club buzz, and links
+  to Trends and Tournaments.
+- Trends: running totals for chosen players, pot size by game, month by month.
+- Tournaments: a tournament-only table (money, wins, knockouts), bounty hunters, prize money and the biggest payout.
+- Profile: recent form, more stats (worst game, longest win streak), points breakdown, game-by-game bars, the trophy
+  shelf, you vs them, and who they play with most.
+- Games: find games by player.
+- A toast when you earn a new badge (the first visit only records what you have).
+
 ## Removed from the UI
 
-Badges, Wrapped, share cards, recaps, club buzz, charts, the first-view tour, the demo tour and the light theme.
-Their data stays in the database; their code and lib tests were deleted.
+Wrapped, share cards, recaps, the live QR, the install card, the first-view tour, the demo tour and the light theme.
+Their data stays in the database.

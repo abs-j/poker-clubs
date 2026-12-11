@@ -4,10 +4,15 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getGetPokerLiveActivityQueryKey, useGetPokerDashboard, useGetPokerLiveActivity } from "@workspace/api-client-react";
 import { accountApi, type ClubRole, type MeResponse } from "@/lib/account-api";
-import { buildCombinedLeaderboard } from "@/lib/earnings-analytics";
+import { buildCombinedLeaderboard, buildTournamentSessions } from "@/lib/earnings-analytics";
+import { buildBadges, type Badge } from "@/lib/achievements";
+import { buildCareers, type Career } from "@/lib/career";
+import type { ChartSession } from "@/lib/club-charts";
+import { buildPointsLeaderboard, type PointsRow } from "@/lib/points";
 import type { DashboardPlayer, DashboardSession, ProfitPoint, TournamentEvent, TournamentSnapshot } from "@/lib/earnings-analytics";
 import { useClubSettings, type ClubSettings } from "@/components/club-settings-context";
 import { nameKey, round2 } from "./format";
+import { byRecentPlay } from "@/lib/regulars";
 
 export type GamePlayer = {
   name: string;
@@ -53,7 +58,16 @@ type ClubData = {
   cashSessions: DashboardSession[];
   tournaments: TournamentEvent[];
   roster: string[];
+  /** The roster for pickers: who has played most lately first (see byRecentPlay). */
+  rosterByPlay: string[];
   live: { open: boolean; startedBy: string | null; players: number; buyIns: number };
+  /** Cash nights and tournaments in date order, in the shape the chart and badge builders take. */
+  chartSessions: ChartSession[];
+  careers: Map<string, Career>;
+  /** Everyone's badges, worked out once from the whole record. */
+  badges: Map<string, Badge[]>;
+  /** Monthly club points for a month ("2026-11"), cached. */
+  pointsFor: (month: string) => PointsRow[];
   platformAdmin: boolean;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -172,6 +186,29 @@ export function ClubDataProvider({ memberName, platformAdmin, signOut, children,
     return rows.sort((a, b) => b.net - a.net || b.games - a.games || a.name.localeCompare(b.name));
   }, [data?.leaderboard, data?.tournamentSnapshot, games]);
 
+  const snapshot = data?.tournamentSnapshot as TournamentSnapshot | undefined;
+  const chartSessions = useMemo<ChartSession[]>(() => {
+    const all = [...cashSessions, ...buildTournamentSessions(tournaments, snapshot, cashSessions)];
+    return all.sort((a, b) => a.date.localeCompare(b.date) || a.sessionNumber - b.sessionNumber) as ChartSession[];
+  }, [cashSessions, tournaments, snapshot]);
+  const careers = useMemo(() => {
+    const leaders = (data?.leaderboard ?? []) as DashboardPlayer[];
+    const players = snapshot ? buildCombinedLeaderboard(leaders, snapshot) : leaders;
+    return buildCareers(players, (data?.playerProfitHistory ?? []) as ProfitPoint[]);
+  }, [data?.leaderboard, data?.playerProfitHistory, snapshot]);
+  const badges = useMemo(() => buildBadges(chartSessions, careers), [chartSessions, careers]);
+  const pointsFor = useMemo(() => {
+    const cache = new Map<string, PointsRow[]>();
+    const rules = settings.points.rules;
+    return (month: string) => {
+      const hit = cache.get(month);
+      if (hit) return hit;
+      const rows = buildPointsLeaderboard(cashSessions, tournaments, { season: month, rules });
+      cache.set(month, rows);
+      return rows;
+    };
+  }, [cashSessions, tournaments, settings.points.rules]);
+
   const account = me.data ?? null;
   const active = account?.clubs.find((club) => club.slug === account.active);
   const role: ClubRole = active?.role ?? "member";
@@ -182,6 +219,7 @@ export function ClubDataProvider({ memberName, platformAdmin, signOut, children,
     if (meName) names.set(nameKey(meName), meName);
     return [...names.values()].sort((a, b) => a.localeCompare(b));
   }, [allTime, meName]);
+  const rosterByPlay = useMemo(() => byRecentPlay(roster, games), [roster, games]);
 
   const refresh = useCallback(async () => {
     await client.invalidateQueries();
@@ -202,16 +240,21 @@ export function ClubDataProvider({ memberName, platformAdmin, signOut, children,
     cashSessions,
     tournaments,
     roster,
+    rosterByPlay,
     live: {
       open: live?.sessionStatus === "open",
       startedBy: live?.startedBy ?? null,
       players: live?.playerSummaries.length ?? 0,
       buyIns: live?.totals.buyIns ?? 0,
     },
+    chartSessions,
+    careers,
+    badges,
+    pointsFor,
     platformAdmin,
     signOut,
     refresh,
-  }), [settings, data, meName, role, account, games, months, allTime, cashSessions, tournaments, roster, live, platformAdmin, signOut, refresh]);
+  }), [settings, data, meName, role, account, games, months, allTime, cashSessions, tournaments, roster, rosterByPlay, live, chartSessions, careers, badges, pointsFor, platformAdmin, signOut, refresh]);
 
   if (dashboard.isLoading) return <>{loading}</>;
   if (dashboard.isError || !data) {
