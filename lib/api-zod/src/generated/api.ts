@@ -359,7 +359,7 @@ export const GetPokerLiveActivityResponse = zod.object({
 /**
  * @summary Add a live poker activity entry
  */
-export const createPokerLiveActivityBodyAmountExclusiveMin = 0;
+export const createPokerLiveActivityBodyAmountMin = 0;
 
 export const createPokerLiveActivityBodyAttributedPlayerMax = 80;
 
@@ -369,7 +369,7 @@ export const createPokerLiveActivityBodyCommentMax = 500;
 
 export const CreatePokerLiveActivityBody = zod.object({
   "action": zod.enum(['buy_in', 'cash_out']),
-  "amount": zod.number().gt(createPokerLiveActivityBodyAmountExclusiveMin),
+  "amount": zod.number().min(createPokerLiveActivityBodyAmountMin),
   "attributedPlayer": zod.string().max(createPokerLiveActivityBodyAttributedPlayerMax).optional().describe('Optional player receiving the attribution; the authenticated member remains the audit actor.'),
   "comment": zod.string().max(createPokerLiveActivityBodyCommentMax).optional().describe('Optional note explaining this buy-in or cash-out.'),
   "eventId": zod.string().optional()
@@ -484,7 +484,7 @@ export const UpdatePokerLiveActivityParams = zod.object({
   "eventId": zod.coerce.string()
 })
 
-export const updatePokerLiveActivityBodyAmountExclusiveMin = 0;
+export const updatePokerLiveActivityBodyAmountMin = 0;
 
 export const updatePokerLiveActivityBodyAttributedPlayerMax = 80;
 
@@ -494,7 +494,7 @@ export const updatePokerLiveActivityBodyCommentMax = 500;
 
 export const UpdatePokerLiveActivityBody = zod.object({
   "action": zod.enum(['buy_in', 'cash_out']),
-  "amount": zod.number().gt(updatePokerLiveActivityBodyAmountExclusiveMin),
+  "amount": zod.number().min(updatePokerLiveActivityBodyAmountMin),
   "attributedPlayer": zod.string().max(updatePokerLiveActivityBodyAttributedPlayerMax).optional().describe('Optional player receiving the attribution; the authenticated member remains the audit actor.'),
   "comment": zod.string().min(1).max(updatePokerLiveActivityBodyCommentMax).describe('Required reason for editing this entry.')
 })

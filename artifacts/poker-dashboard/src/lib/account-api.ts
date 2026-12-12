@@ -135,6 +135,7 @@ export type ScheduledGame = {
   title: string | null;
   location: string | null;
   buyIn: number | null;
+  stakes: string | null;
   note: string | null;
   repeat: "none" | "weekly" | "fortnightly";
   seats: number | null;
@@ -142,7 +143,7 @@ export type ScheduledGame = {
   rsvps: { going: string[]; waiting: string[]; maybe: string[]; out: string[] };
   myStatus: RsvpStatus | null;
 };
-export type ScheduleInput = { startsAt: string; kind: "cash" | "tournament"; title?: string; location?: string; buyIn?: string; note?: string; repeat: ScheduledGame["repeat"]; seats?: string };
+export type ScheduleInput = { startsAt: string; kind: "cash" | "tournament"; title?: string; location?: string; buyIn?: string; stakes?: string; note?: string; repeat: ScheduledGame["repeat"]; seats?: string };
 
 export class AccountError extends Error {
   constructor(message: string, readonly status: number) {
@@ -220,13 +221,23 @@ export type JackpotSummary = {
   nightEntries: JackpotNightEntry[];
 };
 
+export type LiveSessionRequest = {
+  id: number;
+  playerName: string;
+  action: "buy_in" | "cash_out";
+  amountCents: number;
+  createdAt: string;
+};
+
 export type LiveSessionRole = {
   hostName: string | null;
   bankName: string | null;
+  stakes: string | null;
   canManage: boolean;
   status: "open" | "ended" | "none";
   /** The recorded night of the latest closed session, once it exists. */
   nightId: number | null;
+  requests: LiveSessionRequest[];
 };
 
 export type SettleLine = {
@@ -259,6 +270,7 @@ export type NightEditData = {
   source: string;
   jackpotCents: number;
   notes: string | null;
+  stakes: string | null;
   bankName: string | null;
   canEdit: boolean;
   players: Array<{ name: string; buyInCents: number; cashOutCents: number; adjustmentCents: number; adjustmentNote: string | null }>;
@@ -277,6 +289,14 @@ export const accountApi = {
   setLiveHost: (name: string) => request<LiveSessionRole>("/api/poker/live-session/host", send("POST", { name })),
   /** Host or admin: who holds the cash for the open (or just closed) night; null clears it. */
   setLiveBank: (name: string | null) => request<LiveSessionRole>("/api/poker/live-session/bank", send("PUT", { name })),
+  /** Host or admin: stakes/blinds label (e.g. "5c/10c", "$1/$2") for the current cash game; null clears it. */
+  setLiveStakes: (stakes: string | null) => request<LiveSessionRole>("/api/poker/live-session/stakes", send("PUT", { stakes })),
+  /** Member at an open table: request a buy-in or cash-out for host approval. */
+  requestLiveAction: (input: { action: "buy_in" | "cash_out"; amount: number }) =>
+    request<LiveSessionRole>("/api/poker/live-session/request", send("POST", input)),
+  /** Host or admin: approve or dismiss a member's buy-in / cash-out request. */
+  resolveLiveRequest: (id: number, decision: "approve" | "dismiss") =>
+    request<{ snapshot: LiveActivitySnapshot; role: LiveSessionRole }>(`/api/poker/live-session/requests/${id}/${decision}`, send("POST")),
   /** What you still owe or are owed, and how settled each night is. */
   settleUp: () => request<SettleUpSummary>("/api/clubs/current/settle-up", { cache: "no-store" }),
   nightSettlement: (nightId: number) => request<NightSettlement>(`/api/clubs/current/nights/${nightId}/settlement`, { cache: "no-store" }),
@@ -368,7 +388,7 @@ export const accountApi = {
   nightEdit: (nightId: number) => request<NightEditData>(`/api/clubs/current/nights/${nightId}/edit`, { cache: "no-store" }),
   /** The host, the bank or an admin: pick or clear the bank (a player in the club). */
   setNightBank: (nightId: number, name: string | null) => request<NightSettlement>(`/api/clubs/current/nights/${nightId}/bank`, send("PUT", { name })),
-  updateNight: (id: number, input: { date: string; players: NightPlayerInput[]; jackpot?: string; notes?: string; bank?: string | null }) =>
+  updateNight: (id: number, input: { date: string; players: NightPlayerInput[]; jackpot?: string; notes?: string; stakes?: string | null; bank?: string | null }) =>
     request<{ id: number; date: string; players: number }>(`/api/clubs/current/sessions/${id}`, send("PATCH", input)),
   deleteNight: (id: number) => request<void>(`/api/clubs/current/sessions/${id}`, { method: "DELETE" }),
   recordTournament: (input: TournamentFormInput) =>
@@ -386,10 +406,11 @@ export const accountApi = {
   readNotesImage: (image: { data: string; mediaType: string }) =>
     request<{ text: string }>("/api/clubs/current/sessions/notes-image", send("POST", image)),
   /** Admin: records a finished night straight from notes. `resolution` settles any gap. */
-  recordNight: (input: { date: string; notes: string; players: NightPlayerInput[]; jackpot?: string; bank?: string | null; resolution?: RecordBalanceChoice | null }) =>
+  recordNight: (input: { date: string; notes: string; stakes?: string | null; players: NightPlayerInput[]; jackpot?: string; bank?: string | null; resolution?: RecordBalanceChoice | null }) =>
     request<RecordedNight>("/api/clubs/current/nights", send("POST", input)),
-  nightNotes: () => request<{ notes: Record<string, string> }>("/api/clubs/current/night-notes", { cache: "no-store" }),
+  nightNotes: () => request<{ notes: Record<string, string>; stakes: Record<string, string> }>("/api/clubs/current/night-notes", { cache: "no-store" }),
   setNightNote: (id: number, notes: string) => request<{ id: number; notes: string | null }>(`/api/clubs/current/nights/${id}/notes`, send("PUT", { notes })),
+  setNightStakes: (id: number, stakes: string | null) => request<{ id: number; stakes: string | null }>(`/api/clubs/current/nights/${id}/stakes`, send("PUT", { stakes })),
   aiStatus: () => request<AiStatus>("/api/clubs/current/ai", { cache: "no-store" }),
   saveAi: (input: { model?: string; apiKey?: string; clearKey?: boolean }) => request<AiStatus>("/api/clubs/current/ai", send("PUT", input)),
   parseNotesAi: (input: { text?: string; image?: { data: string; mediaType: string } }) =>

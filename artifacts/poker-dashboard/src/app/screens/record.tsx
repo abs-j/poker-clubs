@@ -13,19 +13,22 @@ import {
   type LiveActivityEntry,
   type LiveActivitySnapshot,
 } from "@workspace/api-client-react";
-import { BookOpen, CalendarPlus, ChevronRight, CircleDollarSign, Coins, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Repeat2, Trophy, UserPlus, Users, X } from "lucide-react";
-import { accountApi, type BalanceChoice } from "@/lib/account-api";
+import { BookOpen, CalendarPlus, Check, ChevronRight, CircleDollarSign, Coins, FileText, Gem, ListChecks, MoreHorizontal, NotebookPen, Plus, Repeat2, SlidersHorizontal, Trophy, UserPlus, Users, X } from "lucide-react";
+import { accountApi, type BalanceChoice, type LiveSessionRequest } from "@/lib/account-api";
 import { clubToday } from "@/lib/club-format";
 import { matchName } from "@/lib/regulars";
+import { CLOCK_PRESETS, STACK_PRESETS, createClock, fmtChips, formatBlindLevel, type BlindLevel, type ClockPresetId } from "@/lib/tourney-clock";
 import { useClub } from "../data";
 import { dayLabel, errorText, firstName, money, nameKey, plural, round2, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, ErrorLine, FaceStack, FooterBar, MenuRow, MoneyInput, NameSearch, PickGrid, SEARCH_FROM, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, shortName, useBusy, useConfirm, useToast } from "../ui";
-import { loadTourney, saveTourney, type LocalTourney } from "./tourney";
+import { AmountField, Avatar, Card, ErrorLine, FaceStack, FooterBar, MenuRow, MoneyInput, NameSearch, PickGrid, PrizeSplitPicker, SEARCH_FROM, SPLIT_PRESETS, SectionTitle, Seg, Sheet, Spinner, StakesField, SubHeader, TabHeader, shortName, useBusy, useConfirm, useToast, type PrizeShares } from "../ui";
+import { BlindLevelsSheet, loadTourney, saveTourney, type LocalTourney } from "./tourney";
 import { ChipCountSheet } from "./chips";
 
 export const LIVE_ROLE_KEY = ["live-session-role"];
 const BUY_INS = [5, 10, 20, 25, 50, 100];
+const BOUNTIES = [0, 5, 10];
+const TOP_UPS = [0, 10, 20];
 
 export function useLive() {
   const client = useQueryClient();
@@ -185,17 +188,30 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
   const toast = useToast();
   const { busy, error, run } = useBusy();
   const [date, setDate] = useState(() => clubToday());
+  const [stakes, setStakes] = useState("");
+  const [bank, setBank] = useState<string | null>(null);
+  const [bankOpen, setBankOpen] = useState(false);
   const [buyIn, setBuyIn] = useState(10);
   const [customBuyIn, setCustomBuyIn] = useState("");
   const [title, setTitle] = useState("");
   const [bounty, setBounty] = useState(0);
+  const [customBounty, setCustomBounty] = useState("");
   const [topUp, setTopUp] = useState(0);
-  const [split, setSplit] = useState<(typeof SPLITS)[number]["id"]>("top3");
+  const [customTopUp, setCustomTopUp] = useState("");
+  const [shares, setShares] = useState<PrizeShares>(SPLIT_PRESETS[0].shares);
+  const [stackPreset, setStackPreset] = useState<number>(0);
+  const [customStack, setCustomStack] = useState("");
+  const [clockPreset, setClockPreset] = useState<"off" | ClockPresetId>("off");
+  const [customLevels, setCustomLevels] = useState<BlindLevel[]>(() => CLOCK_PRESETS.standard.levels.map((l) => ({ ...l })));
+  const [levelsOpen, setLevelsOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>(() => (club.me ? [club.me] : []));
   const [extra, setExtra] = useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const roster = useMemo(() => [...extra.filter((x) => !club.roster.some((r) => samePerson(r, x))), ...club.rosterByPlay], [club.roster, club.rosterByPlay, extra]);
   const amount = customBuyIn ? Number(customBuyIn) : buyIn;
+  const bountyAmount = customBounty ? Number(customBounty) || 0 : bounty;
+  const topUpAmount = customTopUp ? Number(customTopUp) || 0 : topUp;
+  const startingStack = customStack ? Math.max(0, Math.round(Number(customStack) || 0)) : stackPreset;
   const tournament = kind === "tournament";
 
   // Run it back: the same players (and stakes) as the last game of this kind.
@@ -204,7 +220,7 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
   const runItBack = () => {
     if (!lastGame) return;
     setPicked(lastGame.players.map((p) => p.name));
-    let saved: { buyIn?: number; bounty?: number; topUp?: number; title?: string } = {};
+    let saved: { buyIn?: number; bounty?: number; topUp?: number; title?: string; shares?: PrizeShares; stakes?: string; startingStack?: number; clockPreset?: "off" | ClockPresetId } = {};
     try { saved = JSON.parse(localStorage.getItem(lastSetupKey) ?? "{}"); } catch { saved = {}; }
     const fromGame = tournament ? lastGame.event?.buyIn : Math.min(...lastGame.players.map((p) => p.buyIn).filter((v) => v > 0));
     const stake = saved.buyIn ?? (Number.isFinite(fromGame) ? fromGame : undefined);
@@ -212,9 +228,18 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
       if (BUY_INS.includes(stake)) { setBuyIn(stake); setCustomBuyIn(""); } else setCustomBuyIn(String(stake));
     }
     if (tournament) {
-      setBounty(saved.bounty ?? lastGame.event?.bounty ?? 0);
-      setTopUp(saved.topUp ?? lastGame.event?.topUp ?? 0);
+      const b = saved.bounty ?? lastGame.event?.bounty ?? 0;
+      if (BOUNTIES.includes(b)) { setBounty(b); setCustomBounty(""); } else { setBounty(0); setCustomBounty(String(b)); }
+      const tu = saved.topUp ?? lastGame.event?.topUp ?? 0;
+      if (TOP_UPS.includes(tu)) { setTopUp(tu); setCustomTopUp(""); } else { setTopUp(0); setCustomTopUp(String(tu)); }
+      if (saved.shares) setShares(saved.shares);
       setTitle(saved.title ?? lastGame.event?.title ?? "");
+      const savedStack = saved.startingStack ?? lastGame.event?.startingStack ?? 0;
+      if (STACK_PRESETS.some((p) => p.value === savedStack)) { setStackPreset(savedStack); setCustomStack(""); }
+      else if (savedStack > 0) { setStackPreset(0); setCustomStack(String(savedStack)); }
+      if (saved.clockPreset) setClockPreset(saved.clockPreset);
+    } else if (saved.stakes) {
+      setStakes(saved.stakes);
     }
     toast(`Same ${lastGame.players.length} players as ${dayLabel(lastGame.date)}`);
   };
@@ -225,17 +250,29 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
     run(async () => {
       if (!(amount > 0)) throw new Error("Choose a buy-in.");
       if (picked.length < 2) throw new Error("Pick at least two players.");
-      localStorage.setItem(lastSetupKey, JSON.stringify({ buyIn: round2(amount), bounty, topUp, title: title.trim() }));
+      localStorage.setItem(lastSetupKey, JSON.stringify({
+        buyIn: round2(amount),
+        bounty: round2(bountyAmount),
+        topUp: round2(topUpAmount),
+        title: title.trim(),
+        shares,
+        stakes: stakes.trim() || undefined,
+        startingStack,
+        clockPreset,
+      }));
       if (tournament) {
-        const shares = SPLITS.find((s) => s.id === split)?.shares ?? SPLITS[0].shares;
-        if (bounty > amount) throw new Error("The bounty can't be more than the buy-in.");
+        if (bountyAmount > amount) throw new Error("The bounty can't be more than the buy-in.");
+        const totalShare = shares.first + shares.second + shares.third;
+        if (totalShare <= 0 || totalShare > 100) throw new Error("Prize shares must total between 1% and 100%.");
         const next: LocalTourney = {
           date,
           title: title.trim(),
           buyIn: round2(amount),
-          bounty,
-          topUp,
+          bounty: round2(bountyAmount),
+          topUp: round2(topUpAmount),
+          startingStack,
           shares: { ...shares },
+          clock: clockPreset === "off" ? null : createClock(clockPreset, customLevels),
           startedAt: new Date().toISOString(),
           players: picked.map((name) => ({ name, entries: 1, knockouts: 0, out: false, topUp: false, koBy: null })),
           busts: [],
@@ -246,10 +283,13 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
         return;
       }
       if (club.live.open || live.snapshot?.sessionStatus === "open") throw new Error("A game is already running. Open it from the Record tab.");
-      let snapshot = await startPokerLiveSession({ headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date }) });
+      let snapshot = await startPokerLiveSession({
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, stakes: stakes.trim() || null, bank: bank || null }),
+      });
       for (const name of picked) snapshot = await createPokerLiveActivity({ action: "buy_in", amount: round2(amount), attributedPlayer: name });
       live.set(snapshot);
-      await club.refresh();
+      await Promise.all([club.refresh(), live.refetch()]);
       toast("Game on. Good luck!");
       nav.replace({ name: "live" });
     });
@@ -265,28 +305,112 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
               <input id="t-title" className="field" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="Friday Freezeout" />
             </div>
           )}
-          <div className="flex min-h-[60px] items-center justify-between gap-3 py-2">
-            <span className="lbl">Buy-in</span>
-            <span className="disp num text-2xl font-bold">{money(amount || 0)}</span>
-          </div>
-          <div className="scroll-x -mx-4 flex gap-2 px-4 pb-3">
-            {BUY_INS.map((value) => (
-              <button key={value} type="button" className="chip" aria-pressed={!customBuyIn && buyIn === value} onClick={() => { setBuyIn(value); setCustomBuyIn(""); }}>{money(value)}</button>
-            ))}
-            <input aria-label="Custom buy-in" data-testid="input-custom-buyin" inputMode="decimal" className="field h-9 w-28 flex-none rounded-full border-dashed px-3 py-0 text-sm" placeholder="Custom $" value={customBuyIn} onChange={(e) => setCustomBuyIn(e.target.value.replace(/[^0-9.]/g, ""))} />
-          </div>
+          <AmountField
+            label="Buy-in"
+            presets={BUY_INS}
+            preset={buyIn}
+            custom={customBuyIn}
+            onPreset={setBuyIn}
+            onCustom={setCustomBuyIn}
+            customTestId="input-custom-buyin"
+          />
           <div className="flex min-h-[56px] items-center justify-between border-t border-white/5">
             <label className="lbl" htmlFor="g-date">Date</label>
             <input id="g-date" data-testid="input-game-date" type="date" value={date} max={clubToday()} onChange={(e) => setDate(e.target.value)} className="field w-[170px] py-2" />
           </div>
+          {!tournament && (
+            <>
+              <div className="border-t border-white/5 py-3">
+                <StakesField value={stakes} onChange={setStakes} testId="input-cash-stakes" chipPrefix="cash-stakes" />
+              </div>
+              <button type="button" data-testid="button-setup-bank" onClick={() => setBankOpen(true)} className="flex min-h-[56px] w-full items-center justify-between border-t border-white/5 text-left">
+                <span className="lbl">Cash bank (optional)</span>
+                <span className="flex items-center gap-1.5 text-sm font-semibold">
+                  {bank ? <span className="text-lime">{bank}</span> : <span className="text-muted-foreground">None</span>}
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                </span>
+              </button>
+            </>
+          )}
           {tournament && (
             <div className="border-t border-white/5 py-3">
-              <p className="lbl mb-2">Bounty per knockout</p>
-              <div className="flex gap-1.5">{[0, 5, 10].map((v) => <button key={v} type="button" className="chip flex-1" aria-pressed={bounty === v} onClick={() => setBounty(v)}>{v ? money(v) : "None"}</button>)}</div>
-              <p className="lbl mb-2 mt-4">Top-up (one per player, adds to the pool)</p>
-              <div className="flex gap-1.5">{[0, 10, 20].map((v) => <button key={v} type="button" data-testid={`topup-${v}`} className="chip flex-1" aria-pressed={topUp === v} onClick={() => setTopUp(v)}>{v ? money(v) : "None"}</button>)}</div>
-              <p className="lbl mb-2 mt-4">Prizes go to</p>
-              <Seg value={split} onChange={setSplit} label="Prize split" options={SPLITS.map((s) => ({ id: s.id, label: s.label }))} />
+              <AmountField
+                label="Bounty per knockout"
+                presets={BOUNTIES}
+                preset={bounty}
+                custom={customBounty}
+                onPreset={setBounty}
+                onCustom={setCustomBounty}
+                allowNone
+                chipTestPrefix="bounty"
+                customTestId="input-custom-bounty"
+              />
+              <div className="mt-2 border-t border-white/5 pt-2">
+                <AmountField
+                  label="Top-up (one per player, adds to the pool)"
+                  presets={TOP_UPS}
+                  preset={topUp}
+                  custom={customTopUp}
+                  onPreset={setTopUp}
+                  onCustom={setCustomTopUp}
+                  allowNone
+                  chipTestPrefix="topup"
+                  customTestId="input-custom-topup"
+                />
+              </div>
+              <p className="lbl mb-2 mt-2">Prizes go to</p>
+              <PrizeSplitPicker shares={shares} onChange={setShares} />
+              <div className="mt-4 border-t border-white/5 pt-3">
+                <div className="flex items-center justify-between py-1">
+                  <span className="lbl">Starting chips</span>
+                  <span className="disp num text-base font-bold">{startingStack > 0 ? fmtChips(startingStack) : "Off"}</span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {STACK_PRESETS.map((p) => (
+                    <button
+                      key={p.value}
+                      type="button"
+                      className="chip"
+                      data-testid={`stack-${p.value}`}
+                      aria-pressed={!customStack && stackPreset === p.value}
+                      onClick={() => { setStackPreset(p.value); setCustomStack(""); }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  <input
+                    aria-label="Custom starting chips"
+                    data-testid="input-custom-stack"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="Custom chips"
+                    value={customStack}
+                    onChange={(e) => setCustomStack(e.target.value.replace(/\D/g, "").slice(0, 7))}
+                    className={`field h-9 w-28 flex-none rounded-full border-dashed px-3 py-0 text-sm ${customStack ? "border-lime/60 bg-lime/[0.08] text-lime" : ""}`}
+                  />
+                </div>
+              </div>
+              <div className="mt-4 border-t border-white/5 pt-3">
+                <div className="flex items-center justify-between py-1">
+                  <span className="lbl">Blind clock</span>
+                  <span className="text-sm font-semibold text-muted-foreground">
+                    {clockPreset === "off" ? "Off" : clockPreset === "custom" ? `${customLevels.length} custom levels` : CLOCK_PRESETS[clockPreset].label}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  <button type="button" className="chip" data-testid="clock-off" aria-pressed={clockPreset === "off"} onClick={() => setClockPreset("off")}>Off</button>
+                  {(["turbo", "standard", "deep"] as const).map((id) => (
+                    <button key={id} type="button" className="chip" data-testid={`clock-${id}`} aria-pressed={clockPreset === id} onClick={() => setClockPreset(id)}>{CLOCK_PRESETS[id].label}</button>
+                  ))}
+                  <button type="button" className="chip" data-testid="clock-custom" aria-pressed={clockPreset === "custom"} onClick={() => { setClockPreset("custom"); setLevelsOpen(true); }}>Custom</button>
+                </div>
+                {clockPreset !== "off" && (
+                  <button type="button" data-testid="button-setup-levels" onClick={() => setLevelsOpen(true)} className="mt-2.5 text-xs font-semibold text-violet">
+                    Preview & edit levels (starts {formatBlindLevel((clockPreset === "custom" ? customLevels : CLOCK_PRESETS[clockPreset].levels)[0])}) →
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </Card>
@@ -359,6 +483,19 @@ export function SetupScreen({ kind }: { kind: "cash" | "tournament" }) {
           setAddOpen(false);
         }}
       />
+      <BankSheet open={bankOpen} onClose={() => setBankOpen(false)} names={picked.length ? picked : roster} current={bank} onPick={async (name) => setBank(name)} />
+      {tournament && (
+        <BlindLevelsSheet
+          open={levelsOpen}
+          onClose={() => setLevelsOpen(false)}
+          levels={clockPreset === "custom" ? customLevels : CLOCK_PRESETS[clockPreset === "off" ? "standard" : clockPreset].levels}
+          onSave={(levels) => {
+            setCustomLevels(levels);
+            setClockPreset("custom");
+            setLevelsOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -408,15 +545,19 @@ export function AddNameSheet({ open, onClose, onAdd, title, suggestions = [], li
 
 // ------------------------------------------------------------------ live cash game
 
-type Seat = { name: string; buyIns: number; cashOuts: number; entries: LiveActivityEntry[] };
+type Seat = { name: string; buyIns: number; cashOuts: number; cashedOut: boolean; entries: LiveActivityEntry[] };
 
 function seatsOf(snapshot: LiveActivitySnapshot | undefined): Seat[] {
   if (!snapshot) return [];
   const entries = snapshot.entries.slice().sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
   return snapshot.playerSummaries
-    .map((row) => ({ name: row.playerName, buyIns: row.buyIns, cashOuts: row.cashOuts, entries: entries.filter((e) => samePerson(e.memberName, row.playerName)) }))
-    .filter((seat) => seat.buyIns > 0 || seat.cashOuts > 0)
-    .sort((a, b) => (a.cashOuts > 0 ? 1 : 0) - (b.cashOuts > 0 ? 1 : 0) || a.name.localeCompare(b.name));
+    .map((row) => {
+      const seatEntries = entries.filter((e) => samePerson(e.memberName, row.playerName));
+      const cashedOut = row.cashOuts > 0 || seatEntries.some((e) => e.action === "cash_out");
+      return { name: row.playerName, buyIns: row.buyIns, cashOuts: row.cashOuts, cashedOut, entries: seatEntries };
+    })
+    .filter((seat) => seat.buyIns > 0 || seat.cashOuts > 0 || seat.cashedOut)
+    .sort((a, b) => (a.cashedOut ? 1 : 0) - (b.cashedOut ? 1 : 0) || a.name.localeCompare(b.name));
 }
 
 export function LiveScreen() {
@@ -430,6 +571,8 @@ export function LiveScreen() {
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
+  const [stakesOpen, setStakesOpen] = useState(false);
+  const [requestAction, setRequestAction] = useState<"buy_in" | "cash_out" | null>(null);
   const [finishOpen, setFinishOpen] = useState(false);
   const [find, setFind] = useState("");
   const snapshot = live.snapshot;
@@ -491,21 +634,78 @@ export function LiveScreen() {
         <div className="relative mx-auto mt-1 aspect-[1.45] w-full" data-testid="live-table">
           <div className="absolute inset-[12%] rounded-[50%] border-[6px] border-[#2A2F1E] bg-[radial-gradient(ellipse_at_center,#25331A_0%,#172012_70%)] shadow-[inset_0_0_40px_rgba(0,0,0,0.6)]" />
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+            {live.role?.stakes && (
+              <span data-testid="badge-live-stakes" className="mb-1 rounded-full bg-lime/15 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-lime">{live.role.stakes}</span>
+            )}
             <span className="text-[11px] font-bold tracking-[0.14em] text-[#B7C2A0]">ON THE TABLE</span>
             <span data-testid="text-live-total" className="disp num text-[34px] font-bold leading-tight">{money(totals.buyIns - totals.cashOuts > 0 ? totals.buyIns - totals.cashOuts : 0)}</span>
-            <span className="text-xs text-[#B7C2A0]">{money(totals.buyIns)} in · {dayLabel(snapshot.sessionDate)}</span>
-            {seats.length > 10 && <span className="mt-1 text-xs font-semibold text-[#B7C2A0]">{seats.filter((x) => x.cashOuts === 0).length} playing · {seats.filter((x) => x.cashOuts > 0).length} out</span>}
+            <span className="text-xs text-[#B7C2A0]">
+              {money(totals.buyIns)} in · {dayLabel(snapshot.sessionDate)}
+              {live.role?.bankName ? ` · Bank: ${firstName(live.role.bankName)}` : ""}
+            </span>
+            {seats.length > 10 && <span className="mt-1 text-xs font-semibold text-[#B7C2A0]">{seats.filter((x) => !x.cashedOut).length} playing · {seats.filter((x) => x.cashedOut).length} out</span>}
           </div>
           {seats.length <= 10 && seats.map((seat, index) => (
             <button key={seat.name} type="button" onClick={() => canManage && setPlayer(seat.name)} className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center" style={seatPos(index, seats.length)}>
-              <Avatar name={seat.name} size={38} dim={seat.cashOuts > 0} ring={seat.cashOuts > 0 ? undefined : "#C8F560"} />
+              <Avatar name={seat.name} size={38} dim={seat.cashedOut} ring={seat.cashedOut ? undefined : "#C8F560"} />
               <span className="mt-1 rounded-full bg-black/50 px-1.5 text-[10px] font-semibold">{firstName(seat.name)}</span>
             </button>
           ))}
         </div>
 
         {!canManage && (
-          <p className="mt-2 rounded-2xl bg-white/[0.04] px-4 py-3 text-center text-sm text-muted-foreground">{host ? `${host} is hosting.` : "Someone else is hosting."} You're watching live.</p>
+          <Card className="mt-2 p-3.5 text-center" testId="card-member-request">
+            <p className="text-sm text-muted-foreground">{host ? `${host} is hosting.` : "Someone else is hosting."} You're watching live.</p>
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <button type="button" className="btn btn-s btn-sm" data-testid="button-request-buyin" onClick={() => setRequestAction("buy_in")}>Request buy-in</button>
+              <button type="button" className="btn btn-s btn-sm" data-testid="button-request-cashout" onClick={() => setRequestAction("cash_out")}>Submit cash-out</button>
+            </div>
+          </Card>
+        )}
+
+        {canManage && (live.role?.requests?.length ?? 0) > 0 && (
+          <Card className="mt-3 border-gold/40 p-3.5" testId="card-live-requests">
+            <p className="lbl text-gold">Player requests ({live.role?.requests.length})</p>
+            <div className="mt-2 grid gap-2">
+              {live.role?.requests.map((req: LiveSessionRequest) => (
+                <div key={req.id} data-testid={`request-${req.id}`} className="flex items-center gap-2 rounded-xl bg-white/[0.04] px-3 py-2">
+                  <Avatar name={req.playerName} size={30} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold">{req.playerName}</p>
+                    <p className="text-xs text-muted-foreground">{req.action === "buy_in" ? "Buy-in / rebuy" : "Cash-out"} · <span className="num font-semibold text-foreground">{money(req.amountCents / 100)}</span></p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`approve-request-${req.id}`}
+                    disabled={busy}
+                    onClick={() => void run(async () => {
+                      const res = await accountApi.resolveLiveRequest(req.id, "approve");
+                      live.set(res.snapshot);
+                      await live.refetch();
+                      toast(`Approved ${firstName(req.playerName)} ${money(req.amountCents / 100)}`);
+                    })}
+                    className="flex h-9 items-center gap-1 rounded-xl bg-lime/15 px-3 text-xs font-bold text-lime"
+                  >
+                    <Check className="h-3.5 w-3.5" />Approve
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss request"
+                    data-testid={`dismiss-request-${req.id}`}
+                    disabled={busy}
+                    onClick={() => void run(async () => {
+                      const res = await accountApi.resolveLiveRequest(req.id, "dismiss");
+                      live.set(res.snapshot);
+                      await live.refetch();
+                    })}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06] text-muted-foreground"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </Card>
         )}
 
         {canManage && (
@@ -520,15 +720,15 @@ export function LiveScreen() {
           {seats.filter((seat) => matchName(seat.name, find)).map((seat) => (
             <div key={seat.name} className="card flex items-center gap-3 rounded-[18px] py-2.5 pl-3 pr-2.5">
               <button type="button" disabled={!canManage} onClick={() => setPlayer(seat.name)} className="flex min-w-0 flex-1 items-center gap-3 text-left" data-testid={`live-player-${seat.name}`}>
-                <Avatar name={seat.name} size={38} dim={seat.cashOuts > 0} />
+                <Avatar name={seat.name} size={38} dim={seat.cashedOut} />
                 <span className="min-w-0">
                   <span className="block truncate text-[15px] font-semibold">{seat.name}</span>
                   <span className="num block text-xs text-muted-foreground">
-                    in {money(seat.buyIns)}{seat.cashOuts > 0 ? ` · out ${money(seat.cashOuts)}` : seat.entries.filter((e) => e.action === "buy_in").length > 1 ? ` · ${seat.entries.filter((e) => e.action === "buy_in").length} buy-ins` : ""}
+                    in {money(seat.buyIns)}{seat.cashedOut ? ` · out ${money(seat.cashOuts)}` : seat.entries.filter((e) => e.action === "buy_in").length > 1 ? ` · ${seat.entries.filter((e) => e.action === "buy_in").length} buy-ins` : ""}
                   </span>
                 </span>
               </button>
-              {seat.cashOuts > 0 ? (
+              {seat.cashedOut ? (
                 <span className={`disp num px-2 font-bold ${seat.cashOuts - seat.buyIns >= 0 ? "text-lime" : "text-coral"}`}>{money(seat.cashOuts - seat.buyIns, true)}</span>
               ) : canManage ? (
                 <span className="flex flex-none gap-1.5">
@@ -575,6 +775,7 @@ export function LiveScreen() {
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Game options" line={`${host ? `Hosted by ${host}` : "Live"} · ${dayLabel(snapshot.sessionDate)}`} testId="sheet-live-menu">
         <Card className="mt-4 overflow-hidden py-1">
           <MenuRow icon={FileText} label="Activity log" hint={plural(snapshot.entries.length, "entry", "entries")} onClick={() => { setMenuOpen(false); nav.push({ name: "log" }); }} testId="menu-live-log" />
+          {canManage && <MenuRow icon={SlidersHorizontal} label="Stakes / blinds" hint={live.role?.stakes || "Not set"} onClick={() => { setMenuOpen(false); setStakesOpen(true); }} testId="menu-live-stakes" />}
           {canManage && <MenuRow icon={Coins} label="Who's holding the cash?" hint={live.role?.bankName ? firstName(live.role.bankName) : "No bank"} onClick={() => { setMenuOpen(false); setBankOpen(true); }} />}
           <MenuRow icon={BookOpen} label="Club rules and blinds" onClick={() => { setMenuOpen(false); nav.push({ name: "rules" }); }} />
         </Card>
@@ -604,6 +805,20 @@ export function LiveScreen() {
         )}
       </Sheet>
       <BankSheet open={bankOpen} onClose={() => setBankOpen(false)} names={seats.map((s) => s.name)} current={live.role?.bankName ?? null} onPick={(name) => accountApi.setLiveBank(name).then(() => live.refetch())} />
+      <StakesSheet open={stakesOpen} onClose={() => setStakesOpen(false)} initial={live.role?.stakes ?? ""} onSave={(next) => accountApi.setLiveStakes(next).then(() => live.refetch())} />
+      {requestAction && (
+        <RequestActionSheet
+          action={requestAction}
+          defaultBuyIn={buyIn}
+          playerName={club.me || "You"}
+          onClose={() => setRequestAction(null)}
+          onSubmit={async (amount) => {
+            await accountApi.requestLiveAction({ action: requestAction, amount: round2(amount) });
+            await live.refetch();
+            toast("Sent to host for approval");
+          }}
+        />
+      )}
       <FinishSheet open={finishOpen} onClose={() => setFinishOpen(false)} snapshot={snapshot} seats={seats} />
     </div>
   );
@@ -616,29 +831,32 @@ function PlayerSheet({ name, seat, defaultBuyIn, onClose }: { name: string; seat
   const [amount, setAmount] = useState("");
   const [counting, setCounting] = useState(false);
   const value = Number(amount);
+  const hasValue = amount.trim() !== "" && Number.isFinite(value);
   const last = seat?.entries[seat.entries.length - 1];
   const act = (action: "buy_in" | "cash_out") =>
     run(async () => {
-      if (!(value > 0)) throw new Error(action === "cash_out" ? "Enter what they cashed out with." : "Enter an amount.");
+      if (action === "cash_out" ? !(hasValue && value >= 0) : !(hasValue && value > 0)) {
+        throw new Error(action === "cash_out" ? "Enter what they cashed out with ($0 if busted)." : "Enter an amount.");
+      }
       live.set(await createPokerLiveActivity({ action, amount: round2(value), attributedPlayer: name }));
       toast(`${firstName(name)} ${action === "buy_in" ? "bought in" : "cashed out"} ${money(value)}`);
       onClose();
     });
   if (counting) return <ChipCountSheet open name={name} onClose={() => setCounting(false)} onUse={(total) => { setAmount(String(total)); setCounting(false); }} />;
   return (
-    <Sheet open onClose={onClose} title={name} avatar={name} line={seat ? `In ${money(seat.buyIns)}${seat.cashOuts ? ` · out ${money(seat.cashOuts)}` : " · playing"}` : ""} testId="sheet-player">
+    <Sheet open onClose={onClose} title={name} avatar={name} line={seat ? `In ${money(seat.buyIns)}${seat.cashedOut ? ` · out ${money(seat.cashOuts)}` : " · playing"}` : ""} testId="sheet-player">
       <MoneyInput id="player-amount" label="Any amount" value={amount} onChange={setAmount} big testId="input-amount" autoFocus />
       <p className="mt-1.5 text-xs text-muted-foreground">Type the amount, then choose: cash out with it, or add it as a buy-in.</p>
       <div className="mt-2.5 flex gap-2">
-        {[defaultBuyIn, defaultBuyIn * 2, ...(seat ? [round2(seat.buyIns)] : [])].filter((v, i, a) => v > 0 && a.indexOf(v) === i).map((v) => (
+        {[0, defaultBuyIn, defaultBuyIn * 2, ...(seat ? [round2(seat.buyIns)] : [])].filter((v, i, a) => v >= 0 && a.indexOf(v) === i).map((v) => (
           <button key={v} type="button" className="chip flex-1" onClick={() => setAmount(String(v))}>{money(v)}</button>
         ))}
         <button type="button" className="chip flex-1" onClick={() => setCounting(true)} data-testid="button-count-chips">Count chips</button>
       </div>
       <ErrorLine text={error} />
       <div className="mt-4 grid gap-2.5">
-        <button type="button" className="btn btn-p" data-testid="button-cash-out" disabled={busy} onClick={() => void act("cash_out")}>Cash out{value > 0 ? ` with ${money(value)}` : ""}</button>
-        <button type="button" className="btn btn-s" data-testid="button-add-buyin" disabled={busy} onClick={() => void act("buy_in")}>Add {value > 0 ? money(value) : "a"} buy-in</button>
+        <button type="button" className="btn btn-p" data-testid="button-cash-out" disabled={busy} onClick={() => void act("cash_out")}>Cash out{hasValue && value >= 0 ? ` with ${money(value)}` : ""}</button>
+        <button type="button" className="btn btn-s" data-testid="button-add-buyin" disabled={busy} onClick={() => void act("buy_in")}>Add {hasValue && value > 0 ? money(value) : "a"} buy-in</button>
         {last && (
           <button
             type="button"
@@ -670,6 +888,59 @@ function BankSheet({ open, onClose, names, current, onPick }: { open: boolean; o
   );
 }
 
+function StakesSheet({ open, onClose, initial, onSave }: { open: boolean; onClose: () => void; initial: string; onSave: (stakes: string | null) => Promise<unknown> }) {
+  const [value, setValue] = useState(initial);
+  const { busy, error, run } = useBusy();
+  return (
+    <Sheet open={open} onClose={onClose} title="Stakes / blinds" line="Shown on the table and saved with this game's results." testId="sheet-stakes">
+      <div className="mt-3">
+        <StakesField value={value} onChange={setValue} testId="input-edit-stakes" chipPrefix="edit-stakes" />
+      </div>
+      <ErrorLine text={error} />
+      <div className="mt-4 grid gap-2.5">
+        <button type="button" className="btn btn-p" data-testid="button-save-stakes" disabled={busy} onClick={() => void run(async () => { await onSave(value.trim() || null); onClose(); })}>{busy ? "Saving…" : "Save stakes"}</button>
+        {initial && <button type="button" className="btn btn-s" disabled={busy} onClick={() => void run(async () => { await onSave(null); onClose(); })}>Clear stakes</button>}
+      </div>
+    </Sheet>
+  );
+}
+
+function RequestActionSheet({ action, defaultBuyIn, playerName, onClose, onSubmit }: { action: "buy_in" | "cash_out"; defaultBuyIn: number; playerName: string; onClose: () => void; onSubmit: (amount: number) => Promise<void> }) {
+  const [amount, setAmount] = useState(action === "buy_in" ? String(defaultBuyIn) : "");
+  const [counting, setCounting] = useState(false);
+  const { busy, error, run } = useBusy();
+  const value = Number(amount);
+  const hasValue = amount.trim() !== "" && Number.isFinite(value);
+  if (counting) return <ChipCountSheet open name={playerName} onClose={() => setCounting(false)} onUse={(total) => { setAmount(String(total)); setCounting(false); }} />;
+  return (
+    <Sheet open onClose={onClose} title={action === "buy_in" ? "Request buy-in" : "Submit cash-out"} line="The host approves it in one tap." testId="sheet-member-request">
+      <MoneyInput id="req-amount" label="Amount" value={amount} onChange={setAmount} big testId="input-request-amount" autoFocus />
+      <div className="mt-2.5 flex gap-2">
+        {[...(action === "cash_out" ? [0] : []), defaultBuyIn, defaultBuyIn * 2].filter((v, i, a) => v >= 0 && a.indexOf(v) === i).map((v) => (
+          <button key={v} type="button" className="chip flex-1" onClick={() => setAmount(String(v))}>{money(v)}</button>
+        ))}
+        {action === "cash_out" && <button type="button" className="chip flex-1" onClick={() => setCounting(true)} data-testid="button-request-count-chips">Count chips</button>}
+      </div>
+      <ErrorLine text={error} />
+      <button
+        type="button"
+        className="btn btn-p mt-4"
+        data-testid="button-send-request"
+        disabled={busy}
+        onClick={() => void run(async () => {
+          if (action === "cash_out" ? !(hasValue && value >= 0) : !(hasValue && value > 0)) {
+            throw new Error(action === "cash_out" ? "Enter $0 or more." : "Enter an amount above zero.");
+          }
+          await onSubmit(round2(value));
+          onClose();
+        })}
+      >
+        {busy ? "Sending…" : action === "buy_in" ? "Send buy-in request" : "Send cash-out"}
+      </button>
+    </Sheet>
+  );
+}
+
 /** Closing the night. If the books don't balance, the host says what happens to the difference first. */
 function FinishSheet({ open, onClose, snapshot, seats }: { open: boolean; onClose: () => void; snapshot: LiveActivitySnapshot; seats: Seat[] }) {
   const club = useClub();
@@ -680,7 +951,7 @@ function FinishSheet({ open, onClose, snapshot, seats }: { open: boolean; onClos
   const [mode, setMode] = useState<BalanceChoice["mode"] | null>(null);
   const [taker, setTaker] = useState("");
   const gap = round2(snapshot.totals.buyIns - snapshot.totals.cashOuts);
-  const notOut = seats.filter((s) => s.cashOuts === 0);
+  const notOut = seats.filter((s) => !s.cashedOut);
   const over = gap > 0;
   const options: Array<{ id: BalanceChoice["mode"]; label: string; body: string }> = gap === 0 ? [] : over
     ? [
@@ -819,7 +1090,10 @@ function EditEntrySheet({ entry, reasons, onClose }: { entry: LiveActivityEntry;
   const save = () =>
     run(async () => {
       const value = Number(amount);
-      if (!(value > 0)) throw new Error("Enter an amount above zero.");
+      const hasValue = amount.trim() !== "" && Number.isFinite(value);
+      if (action === "cash_out" ? !(hasValue && value >= 0) : !(hasValue && value > 0)) {
+        throw new Error(action === "cash_out" ? "Enter $0 or more." : "Enter an amount above zero.");
+      }
       if (!reason.trim()) throw new Error("Say why you're changing it. The reason is kept.");
       live.set(await updatePokerLiveActivity(entry.eventId, { action, amount: round2(value), attributedPlayer: entry.memberName, comment: reason.trim() }));
       toast("Entry changed");

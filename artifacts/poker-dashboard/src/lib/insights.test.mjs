@@ -70,3 +70,15 @@ test("chips: counting and a starting stack", () => {
   assert.ok(stack.white > 0 && stack.red > 0);
   assert.equal(startingStack([{ id: "x", color: "", label: "", value: 3 }], 10), null);
 });
+
+test("micro-stakes chips (5c/10c) count and build a starting stack cleanly", () => {
+  const micro = [
+    { id: "white", color: "#F4F3EF", label: "White", value: 0.05 },
+    { id: "red", color: "#E5484D", label: "Red", value: 0.1 },
+    { id: "green", color: "#30A46C", label: "Green", value: 0.25 },
+    { id: "black", color: "#2B2E36", label: "Black", value: 1 },
+  ];
+  assert.equal(chipTotal(micro, { white: 10, red: 5, green: 4, black: 3 }), 5);
+  const stack = startingStack(micro, 5);
+  assert.equal(chipTotal(micro, stack), 5);
+});

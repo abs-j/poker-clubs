@@ -229,7 +229,17 @@ export async function changeNightBank(clubId: number, nightId: number, actor: Le
     bankName = row.name;
   }
   await db.transaction(async (tx) => {
-    await tx.update(clubSessions).set({ bankName }).where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.id, nightId)));
+    const [updated] = await tx
+      .update(clubSessions)
+      .set({ bankName })
+      .where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.id, nightId)))
+      .returning({ liveSessionKey: clubSessions.liveSessionKey });
+    if (updated?.liveSessionKey) {
+      await tx
+        .update(liveSessions)
+        .set({ bankName })
+        .where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.sessionKey, updated.liveSessionKey)));
+    }
     await tx.insert(nightEditLog).values({ clubId, clubSessionId: nightId, kind: "bank", summary: `Bank changed from ${night.bank ?? "none"} to ${bankName ?? "none"}.`, by: actor.name });
   });
   return getNightSettlement(clubId, nightId, actor);
@@ -240,7 +250,7 @@ export async function loadNightForEdit(clubId: number, nightId: number, actor: L
   const [night] = await loadTrackedNights(clubId, nightId);
   if (!night) return null;
   const [header] = await db
-    .select({ date: clubSessions.sessionDate, source: clubSessions.source, jackpotCents: clubSessions.jackpotCents, notes: clubSessions.notes })
+    .select({ date: clubSessions.sessionDate, source: clubSessions.source, jackpotCents: clubSessions.jackpotCents, notes: clubSessions.notes, stakes: clubSessions.stakes })
     .from(clubSessions)
     .where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.id, nightId)))
     .limit(1);
@@ -263,6 +273,7 @@ export async function loadNightForEdit(clubId: number, nightId: number, actor: L
     source: header.source,
     jackpotCents: header.jackpotCents,
     notes: header.notes,
+    stakes: header.stakes,
     bankName: night.bank,
     canEdit: canSettle(actor, night.hostName, night.bank),
     players: rows.map((row) => ({ name: row.name, buyInCents: row.buyIn, cashOutCents: row.cashOut, adjustmentCents: row.adjustment, adjustmentNote: row.note })),

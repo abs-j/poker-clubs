@@ -9,7 +9,7 @@ import type { LiveActivityUpdateAction } from './liveActivityUpdateAction';
 
 export interface LiveActivityUpdate {
   action: LiveActivityUpdateAction;
-  /** @exclusiveMinimum 0 */
+  /** @minimum 0 */
   amount: number;
   /**
      * Optional player receiving the attribution; the authenticated member remains the audit actor.

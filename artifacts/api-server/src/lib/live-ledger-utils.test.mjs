@@ -5,6 +5,7 @@ import {
   calculateLiveLedgerTotals,
   calculateLivePlayerTotals,
   cleanNotesPlayers,
+  cleanStakes,
   chooseLedgerDate,
   liveLedgerSessionDate,
   resolveCurrentLiveSession,
@@ -145,4 +146,12 @@ test("notes with a bad amount, a long name or nobody are refused", () => {
   for (const bad of [[], "x", null, [{ name: "Ann", buyIn: -1, cashOut: 0 }], [{ name: "Ann", buyIn: "abc", cashOut: 0 }], [{ name: "x".repeat(81), buyIn: 1, cashOut: 0 }], [{ name: "Bo", buyIn: 0, cashOut: 0 }], Array.from({ length: 101 }, (_, i) => ({ name: `P${i}`, buyIn: 1, cashOut: 1 }))]) {
     assert.ok("error" in cleanNotesPlayers(bad), `${JSON.stringify(bad).slice(0, 60)} should be refused`);
   }
+});
+
+test("stakes labels tidy whitespace and reject oversized strings", () => {
+  assert.equal(cleanStakes(undefined), null);
+  assert.equal(cleanStakes("   "), null);
+  assert.equal(cleanStakes(" 5c / 10c  PLO "), "5c / 10c PLO");
+  assert.equal(cleanStakes("x".repeat(33)), undefined);
+  assert.equal(cleanStakes(123), undefined);
 });

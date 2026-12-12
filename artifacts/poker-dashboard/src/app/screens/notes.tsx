@@ -1,7 +1,7 @@
 // A cash night from notes: paste what was written down (or read a photo), check the rows, settle
 // any gap, save. The same screen edits a night that is already saved.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, Plus, Wand2 } from "lucide-react";
 import { accountApi, type RecordBalanceChoice } from "@/lib/account-api";
 import { clubToday } from "@/lib/club-format";
@@ -9,7 +9,7 @@ import { parseNightNotes } from "@/lib/night-notes";
 import { useClub } from "../data";
 import { errorText, firstName, money, netTone, round2, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, ErrorLine, FooterBar, MoneyInput, SectionTitle, Sheet, Spinner, SubHeader, useBusy, useToast } from "../ui";
+import { Avatar, Card, ErrorLine, FooterBar, MoneyInput, SectionTitle, Sheet, Spinner, StakesField, SubHeader, useBusy, useToast } from "../ui";
 
 type Row = { name: string; buyIn: string; cashOut: string; adjustment: string; adjustmentNote: string };
 const num = (value: string) => {
@@ -22,11 +22,13 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
   const club = useClub();
   const nav = useNav();
   const toast = useToast();
+  const client = useQueryClient();
   const { busy, error, setError, run } = useBusy();
   const editing = nightId !== undefined;
   const existing = useQuery({ queryKey: ["night-edit", nightId], queryFn: () => accountApi.nightEdit(nightId as number), enabled: editing });
   const ai = useQuery({ queryKey: ["ai-status"], queryFn: () => accountApi.aiStatus(), enabled: club.isAdmin && !editing, retry: false });
   const [date, setDate] = useState(() => clubToday());
+  const [stakes, setStakes] = useState("");
   const [text, setText] = useState("");
   const [rows, setRows] = useState<Row[] | null>(editing ? null : []);
   const [note, setNote] = useState("");
@@ -41,6 +43,7 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
     const night = existing.data;
     if (!night || rows) return;
     setDate(night.date);
+    setStakes(night.stakes ?? "");
     setNote(night.notes ?? "");
     setJackpot(night.jackpotCents ? fmt(night.jackpotCents) : "");
     setRows(night.players.map((p) => ({ name: p.name, buyIn: fmt(p.buyInCents), cashOut: fmt(p.cashOutCents), adjustment: p.adjustmentCents ? fmt(p.adjustmentCents) : "", adjustmentNote: p.adjustmentNote ?? "" })));
@@ -99,8 +102,8 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
       const players = list.map((r) => ({ name: r.name, buyIn: r.buyIn || "0", cashOut: r.cashOut || "0", adjustment: r.adjustment || undefined, adjustmentNote: r.adjustmentNote || undefined }));
       if (editing) {
         if (!balanced) throw new Error("The night has to balance before it saves. Use one of the fixes above.");
-        await accountApi.updateNight(nightId as number, { date, players, jackpot: jackpot || "0", notes: note });
-        await club.refresh();
+        await accountApi.updateNight(nightId as number, { date, players, jackpot: jackpot || "0", notes: note, stakes: stakes.trim() || null });
+        await Promise.all([club.refresh(), client.invalidateQueries({ queryKey: ["night-notes"] })]);
         toast("Game updated");
         nav.back();
         return;
@@ -111,8 +114,8 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
         if (mode === "player" && !taker) throw new Error("Pick who it comes off.");
         resolution = mode === "player" ? { mode, name: taker } : ({ mode } as RecordBalanceChoice);
       }
-      await accountApi.recordNight({ date, notes: note, players, jackpot: jackpot || undefined, resolution });
-      await club.refresh();
+      await accountApi.recordNight({ date, notes: note, stakes: stakes.trim() || null, players, jackpot: jackpot || undefined, resolution });
+      await Promise.all([club.refresh(), client.invalidateQueries({ queryKey: ["night-notes"] })]);
       toast("Game saved");
       nav.goTab("games");
     });
@@ -157,6 +160,9 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
           <div className="flex min-h-[56px] items-center justify-between">
             <label className="lbl" htmlFor="night-date">Date</label>
             <input id="night-date" type="date" className="field w-[170px] py-2" value={date} max={clubToday()} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div className="border-t border-white/5 py-3">
+            <StakesField value={stakes} onChange={setStakes} testId="input-night-stakes" chipPrefix="night-stakes" />
           </div>
         </Card>
 

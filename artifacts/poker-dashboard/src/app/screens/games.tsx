@@ -2,13 +2,13 @@
 // to settle up, a note, and edit or delete for those allowed.
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Coins, Crown, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Search, Share2, Trash2, X } from "lucide-react";
+import { Check, Coins, Crown, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { resultsText, settleTransfers } from "@/lib/insights";
 import { accountApi, type NightSettlement } from "@/lib/account-api";
 import { SETTLE_KEY, TOOLS_KEY, useClub, type Game } from "../data";
 import { dayLabel, dayNum, dowShort, errorText, firstName, money, monthTitle, nameKey, netColor, netTone, ordinal, placeColor, plural, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, Empty, ErrorLine, FaceStack, PickGrid, SectionTitle, Seg, Sheet, Spinner, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
+import { Avatar, Card, Empty, ErrorLine, FaceStack, PickGrid, SectionTitle, Seg, Sheet, Spinner, StakesField, SubHeader, TabHeader, useConfirm, useToast } from "../ui";
 
 type Filter = "all" | "cash" | "tournament";
 const NOTES_KEY = ["night-notes"];
@@ -22,6 +22,7 @@ export function GamesScreen() {
   // With a search, show only games someone matching played, and their result on each card.
   const focusIn = (game: Game) => (needle ? game.players.find((p) => nameKey(p.name).includes(needle))?.name : undefined);
   const settle = useQuery({ queryKey: SETTLE_KEY, queryFn: () => accountApi.settleUp(), staleTime: 30_000 });
+  const notes = useQuery({ queryKey: NOTES_KEY, queryFn: () => accountApi.nightNotes(), staleTime: 60_000 });
   const unsettled = useMemo(() => new Map((settle.data?.nights ?? []).filter((n) => n.unsettled > 0 && n.state !== "none").map((n) => [n.nightId, n.unsettled])), [settle.data]);
 
   const shown = club.games.filter((game) => (filter === "all" || game.kind === filter) && (!needle || !!focusIn(game)));
@@ -81,7 +82,15 @@ export function GamesScreen() {
             </div>
             <div className="grid gap-2.5">
               {group.games.map((game) => (
-                <GameCard key={game.key} game={game} me={focusIn(game) ?? club.me} self={club.me} unsettled={game.nightId ? unsettled.get(game.nightId) ?? 0 : 0} onOpen={() => nav.push({ name: "game", id: game.key })} />
+                <GameCard
+                  key={game.key}
+                  game={game}
+                  me={focusIn(game) ?? club.me}
+                  self={club.me}
+                  unsettled={game.nightId ? unsettled.get(game.nightId) ?? 0 : 0}
+                  stakes={game.kind === "cash" && game.sessionNumber !== null ? notes.data?.stakes?.[String(game.sessionNumber)] ?? null : null}
+                  onOpen={() => nav.push({ name: "game", id: game.key })}
+                />
               ))}
             </div>
           </section>
@@ -91,7 +100,7 @@ export function GamesScreen() {
   );
 }
 
-function GameCard({ game, me, self, unsettled, onOpen }: { game: Game; me: string; self: string; unsettled: number; onOpen: () => void }) {
+function GameCard({ game, me, self, unsettled, stakes, onOpen }: { game: Game; me: string; self: string; unsettled: number; stakes: string | null; onOpen: () => void }) {
   const tournament = game.kind === "tournament";
   const top = game.players[0];
   const mine = game.players.find((p) => samePerson(p.name, me));
@@ -106,6 +115,7 @@ function GameCard({ game, me, self, unsettled, onOpen }: { game: Game; me: strin
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="truncate text-base font-semibold">{tournament ? game.title : "Cash game"}</span>
+            {!tournament && stakes && <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-foreground">{stakes}</span>}
             {unsettled > 0 && <span className="rounded-full bg-gold/15 px-2 py-0.5 text-[11px] font-bold text-gold">{unsettled} to settle</span>}
           </span>
           <span className="mt-1.5 flex items-center">
@@ -135,6 +145,7 @@ export function GameScreen({ id }: { id: string }) {
   const client = useQueryClient();
   const [menuOpen, setMenuOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [stakesOpen, setStakesOpen] = useState(false);
   const game = club.games.find((g) => g.key === id);
   const notes = useQuery({ queryKey: NOTES_KEY, queryFn: () => accountApi.nightNotes(), staleTime: 60_000, enabled: game?.kind === "cash" });
   const tools = useQuery({ queryKey: TOOLS_KEY, queryFn: () => accountApi.gameTools(), staleTime: 60_000 });
@@ -149,6 +160,7 @@ export function GameScreen({ id }: { id: string }) {
   }
   const tournament = game.kind === "tournament";
   const note = tournament ? game.event?.notes ?? "" : game.sessionNumber !== null ? notes.data?.notes[String(game.sessionNumber)] ?? "" : "";
+  const stakes = !tournament && game.sessionNumber !== null ? notes.data?.stakes?.[String(game.sessionNumber)] ?? "" : "";
   const winner = tournament ? game.players.find((p) => p.place === 1) ?? game.players[0] : game.players[0];
   const maxAbs = Math.max(1, ...game.players.map((p) => Math.abs(p.net)));
   const canEdit = club.isAdmin || (!tournament && !!game.nightId);
@@ -186,7 +198,11 @@ export function GameScreen({ id }: { id: string }) {
             <div className="min-w-0">
               <p className="lbl" style={{ color: tournament ? "#9B8CFF" : "#C8F560" }}>{tournament ? "Tournament" : "Cash game"}</p>
               <h2 data-testid="text-game-title" className="disp mt-1 truncate text-[26px] font-bold">{tournament ? game.title : dayLabel(game.date)}</h2>
-              <p className="text-sm text-muted-foreground">{plural(game.players.length, "player")}{tournament && game.event ? ` · ${money(game.event.buyIn)} buy-in${game.event.bounty ? ` · ${money(game.event.bounty)} bounty` : ""}${game.event.topUp ? ` · ${money(game.event.topUp)} top-up` : ""}` : ""}</p>
+              <p className="text-sm text-muted-foreground">
+                {plural(game.players.length, "player")}
+                {!tournament && stakes ? <> · <span data-testid="text-game-stakes" className="font-semibold text-foreground">{stakes}</span></> : null}
+                {tournament && game.event ? ` · ${money(game.event.buyIn)} buy-in${game.event.bounty ? ` · ${money(game.event.bounty)} bounty` : ""}${game.event.topUp ? ` · ${money(game.event.topUp)} top-up` : ""}` : ""}
+              </p>
             </div>
             <div className="text-right">
               <p className="disp num text-[26px] font-bold">{money(game.pot)}</p>
@@ -205,7 +221,7 @@ export function GameScreen({ id }: { id: string }) {
           )}
         </Card>
 
-        <ShareResults game={game} />
+        <ShareResults game={game} stakes={stakes || null} />
 
         <SectionTitle>Results</SectionTitle>
         <Card className="overflow-hidden py-1" testId="list-results">
@@ -268,6 +284,9 @@ export function GameScreen({ id }: { id: string }) {
               <RotateCcw className="h-5 w-5" />Reopen at the table
             </button>
           )}
+          {canEdit && !tournament && game.nightId !== null && (
+            <button type="button" className="btn btn-s" data-testid="button-edit-game-stakes" onClick={() => { setMenuOpen(false); setStakesOpen(true); }}><SlidersHorizontal className="h-5 w-5" />{stakes ? `Stakes (${stakes})` : "Set stakes"}</button>
+          )}
           {club.isAdmin && !tournament && game.nightId !== null && (
             <button type="button" className="btn btn-s" onClick={() => { setMenuOpen(false); setNoteOpen(true); }}><NotebookPen className="h-5 w-5" />{note ? "Edit the note" : "Add a note"}</button>
           )}
@@ -277,23 +296,35 @@ export function GameScreen({ id }: { id: string }) {
         </div>
       </Sheet>
       {game.nightId !== null && (
-        <NoteSheet
-          open={noteOpen}
-          initial={note}
-          onClose={() => setNoteOpen(false)}
-          onSave={async (text) => {
-            await accountApi.setNightNote(game.nightId as number, text);
-            await client.invalidateQueries({ queryKey: NOTES_KEY });
-            toast("Note saved");
-          }}
-        />
+        <>
+          <NoteSheet
+            open={noteOpen}
+            initial={note}
+            onClose={() => setNoteOpen(false)}
+            onSave={async (text) => {
+              await accountApi.setNightNote(game.nightId as number, text);
+              await client.invalidateQueries({ queryKey: NOTES_KEY });
+              toast("Note saved");
+            }}
+          />
+          <GameStakesSheet
+            open={stakesOpen}
+            initial={stakes}
+            onClose={() => setStakesOpen(false)}
+            onSave={async (next) => {
+              await accountApi.setNightStakes(game.nightId as number, next);
+              await client.invalidateQueries({ queryKey: NOTES_KEY });
+              toast(next ? `Stakes set to ${next}` : "Stakes cleared");
+            }}
+          />
+        </>
       )}
     </div>
   );
 }
 
 /** Results and who pays whom as one message for the group chat (or copied when sharing isn't available). */
-function ShareResults({ game }: { game: Game }) {
+function ShareResults({ game, stakes }: { game: Game; stakes: string | null }) {
   const club = useClub();
   const toast = useToast();
   const settlement = useQuery({ queryKey: ["settlement", game.nightId], queryFn: () => accountApi.nightSettlement(game.nightId as number), enabled: game.nightId !== null });
@@ -307,7 +338,7 @@ function ShareResults({ game }: { game: Game }) {
     }
     const text = resultsText({
       club: club.title,
-      title: game.kind === "tournament" ? game.title : "Cash game",
+      title: game.kind === "tournament" ? game.title : stakes ? `Cash game (${stakes})` : "Cash game",
       date: dayLabel(game.date),
       pot: `${money(game.pot)} ${game.kind === "tournament" ? "prize pool" : "on the table"}`,
       players: game.players.map((p) => ({ name: p.name, net: p.net, place: game.kind === "tournament" ? p.place : null })),
@@ -361,6 +392,39 @@ function NoteSheet({ open, initial, onClose, onSave }: { open: boolean; initial:
         }}
       >
         Save note
+      </button>
+    </Sheet>
+  );
+}
+
+function GameStakesSheet({ open, initial, onClose, onSave }: { open: boolean; initial: string; onClose: () => void; onSave: (stakes: string | null) => Promise<void> }) {
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Sheet open={open} onClose={onClose} title="Stakes / blinds" line="Shown on the game card and results." testId="sheet-game-stakes">
+      <div className="mt-3">
+        <StakesField value={value} onChange={setValue} testId="input-game-stakes" chipPrefix="game-stakes" />
+      </div>
+      <ErrorLine text={error} />
+      <button
+        type="button"
+        className="btn btn-p mt-4"
+        disabled={busy}
+        data-testid="button-save-game-stakes"
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await onSave(value.trim() || null);
+            onClose();
+          } catch (problem) {
+            setError(errorText(problem));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Save stakes
       </button>
     </Sheet>
   );

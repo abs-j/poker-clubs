@@ -157,3 +157,18 @@ export function calculateLiveLedgerTotals(
     balanceStatus: Math.abs(differenceCents) < 1 ? "balanced" : "unbalanced",
   };
 }
+
+export const MAX_STAKES_LENGTH = 32;
+
+/**
+ * Tidies a game type / stakes label (e.g. "5c/10c", "10/20", "$1/$2 PLO").
+ * Returns null when omitted or blank, and undefined when invalid or over MAX_STAKES_LENGTH.
+ */
+export function cleanStakes(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.trim().replace(/\s+/g, " ");
+  if (!cleaned) return null;
+  if (cleaned.length > MAX_STAKES_LENGTH) return undefined;
+  return cleaned;
+}

@@ -6,9 +6,9 @@ import { CalendarClock, MapPin, Pencil, Repeat2, Share2, Trash2, Users } from "l
 import { accountApi, type RsvpStatus, type ScheduledGame, type ScheduleInput } from "@/lib/account-api";
 import { clubTimeZone } from "@/lib/club-format";
 import { useClub } from "../data";
-import { firstName, money } from "../format";
+import { cleanMoneyInput, firstName, money } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, Empty, ErrorLine, FaceStack, FooterBar, SectionTitle, Seg, Sheet, SubHeader, useBusy, useConfirm, useToast } from "../ui";
+import { Avatar, Card, Empty, ErrorLine, FaceStack, FooterBar, SectionTitle, Seg, Sheet, StakesField, SubHeader, useBusy, useConfirm, useToast } from "../ui";
 
 export const SCHEDULE_KEY = ["schedule"];
 
@@ -41,6 +41,7 @@ function inviteText(club: string, game: ScheduledGame): string {
     `♠️ ${club}: ${game.title || (game.kind === "tournament" ? "Tournament" : "Cash game")}`,
     `🗓 ${when(game.startsAt)}`,
     game.location ? `📍 ${game.location}` : null,
+    game.kind === "cash" && game.stakes ? `🎲 Stakes: ${game.stakes}` : null,
     game.buyIn ? `💵 ${money(game.buyIn)} buy-in` : null,
     game.seats ? `🪑 ${game.seats} seats, ${game.rsvps.going.length} taken` : game.rsvps.going.length ? `✅ ${game.rsvps.going.length} in so far` : null,
     game.note,
@@ -116,7 +117,7 @@ export function NextGameCard() {
         <span className="min-w-0 flex-1">
           <span className="lbl text-lime">{countdown(game.startsAt)}</span>
           <span className="block truncate text-base font-bold">{game.title || (game.kind === "tournament" ? "Tournament" : "Cash game")}</span>
-          <span className="block truncate text-xs text-muted-foreground">{when(game.startsAt)}{game.location ? ` · ${game.location}` : ""}{game.buyIn ? ` · ${money(game.buyIn)}` : ""}</span>
+          <span className="block truncate text-xs text-muted-foreground">{when(game.startsAt)}{game.location ? ` · ${game.location}` : ""}{game.kind === "cash" && game.stakes ? ` · ${game.stakes}` : ""}{game.buyIn ? ` · ${money(game.buyIn)}` : ""}</span>
         </span>
         <span className="flex flex-col items-end gap-1">
           {game.rsvps.going.length > 0 && <FaceStack names={game.rsvps.going} size={22} max={4} />}
@@ -141,7 +142,7 @@ function GameSheet({ game, onClose, onManage }: { game: ScheduledGame | null; on
     ["Can't make it", game.rsvps.out, "text-coral"],
   ];
   return (
-    <Sheet open onClose={onClose} title={game.title || (game.kind === "tournament" ? "Tournament" : "Cash game")} line={`${when(game.startsAt)}${game.location ? ` · ${game.location}` : ""}`} testId="sheet-next-game">
+    <Sheet open onClose={onClose} title={game.title || (game.kind === "tournament" ? "Tournament" : "Cash game")} line={`${when(game.startsAt)}${game.location ? ` · ${game.location}` : ""}${game.kind === "cash" && game.stakes ? ` · ${game.stakes}` : ""}`} testId="sheet-next-game">
       {game.note && <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{game.note}</p>}
       <div className="mt-4 grid gap-3">
         {groups.filter(([, names]) => names.length > 0).map(([label, names, tone]) => (
@@ -191,8 +192,8 @@ export function ScheduleScreen({ id }: { id?: number }) {
   const editing = useMemo(() => (id !== undefined ? games.find((g) => g.id === id) ?? null : null), [games, id]);
   const [form, setForm] = useState<ScheduleInput | null>(null);
   const current: ScheduleInput = form ?? (editing
-    ? { startsAt: toLocalInput(editing.startsAt), kind: editing.kind, title: editing.title ?? "", location: editing.location ?? "", buyIn: editing.buyIn ? String(editing.buyIn) : "", note: editing.note ?? "", repeat: editing.repeat, seats: editing.seats ? String(editing.seats) : "" }
-    : { startsAt: suggestedStart(), kind: "cash", title: "", location: "", buyIn: "20", note: "", repeat: "none", seats: "" });
+    ? { startsAt: toLocalInput(editing.startsAt), kind: editing.kind, title: editing.title ?? "", location: editing.location ?? "", buyIn: editing.buyIn ? String(editing.buyIn) : "", stakes: editing.stakes ?? "", note: editing.note ?? "", repeat: editing.repeat, seats: editing.seats ? String(editing.seats) : "" }
+    : { startsAt: suggestedStart(), kind: "cash", title: "", location: "", buyIn: "10", stakes: "", note: "", repeat: "none", seats: "" });
   const set = (patch: Partial<ScheduleInput>) => setForm({ ...current, ...patch });
   const { busy, error, run } = useBusy();
 
@@ -216,7 +217,7 @@ export function ScheduleScreen({ id }: { id?: number }) {
       <SubHeader title={editing ? "Change game" : "Schedule a game"} />
       <div className="px-4">
         <Card className="px-4 py-3">
-          <Seg value={current.kind} onChange={(kind) => set({ kind })} label="Type" options={[{ id: "cash", label: "Cash game" }, { id: "tournament", label: "Tournament" }]} />
+          <Seg value={current.kind} onChange={(kind) => set({ kind, stakes: kind === "cash" ? current.stakes : "" })} label="Type" options={[{ id: "cash", label: "Cash game" }, { id: "tournament", label: "Tournament" }]} />
           <label className="flabel" htmlFor="s-when">When</label>
           <input id="s-when" type="datetime-local" className="field" value={current.startsAt} onChange={(e) => set({ startsAt: e.target.value })} data-testid="input-schedule-when" />
           <label className="flabel" htmlFor="s-title">Name (optional)</label>
@@ -224,9 +225,14 @@ export function ScheduleScreen({ id }: { id?: number }) {
           <label className="flabel" htmlFor="s-where">Where (optional)</label>
           <input id="s-where" className="field" maxLength={120} value={current.location} onChange={(e) => set({ location: e.target.value })} placeholder="Sam's place" />
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="flabel" htmlFor="s-buyin">Buy-in</label><input id="s-buyin" className="field" inputMode="decimal" value={current.buyIn} onChange={(e) => set({ buyIn: e.target.value.replace(/[^0-9.]/g, "") })} /></div>
+            <div><label className="flabel" htmlFor="s-buyin">Buy-in</label><input id="s-buyin" className="field" inputMode="decimal" value={current.buyIn} onChange={(e) => set({ buyIn: cleanMoneyInput(e.target.value) })} /></div>
             <div><label className="flabel" htmlFor="s-seats">Seats (optional)</label><input id="s-seats" className="field" inputMode="numeric" value={current.seats} onChange={(e) => set({ seats: e.target.value.replace(/\D/g, "") })} placeholder="No limit" /></div>
           </div>
+          {current.kind === "cash" && (
+            <div className="mt-3">
+              <StakesField value={current.stakes ?? ""} onChange={(stakes) => set({ stakes })} testId="input-schedule-stakes" chipPrefix="schedule-stakes" />
+            </div>
+          )}
           <p className="flabel">Repeats</p>
           <Seg value={current.repeat} onChange={(repeat) => set({ repeat })} label="Repeats" options={[{ id: "none", label: "Once" }, { id: "weekly", label: "Weekly" }, { id: "fortnightly", label: "Fortnightly" }]} />
           <label className="flabel" htmlFor="s-note">Note (optional)</label>

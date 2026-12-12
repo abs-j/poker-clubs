@@ -55,6 +55,8 @@ export const liveSessions = pgTable(
     hostName: text("host_name"),
     /** The player who holds the cash for the night, so everyone settles with one person. Null means no bank. */
     bankName: text("bank_name"),
+    /** Optional game type / stakes label, e.g. "5c/10c", "10/20", "$1/$2 PLO". */
+    stakes: text("stakes"),
     /** Whether the night's players are asked to settle up. Off for nights recorded before settle-up existed. */
     settleUp: boolean("settle_up").notNull().default(false),
     startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
@@ -124,6 +126,28 @@ export const liveActivityEventComments = pgTable(
   (table) => [
     index("live_activity_event_comments_event_id_idx").on(table.eventId),
     index("live_activity_event_comments_created_at_idx").on(table.createdAt),
+  ],
+);
+
+/** Member buy-in or chip-count cash-out requests waiting for the host to approve or dismiss. */
+export const liveSessionRequests = pgTable(
+  "live_session_requests",
+  {
+    id: serial("id").primaryKey(),
+    clubId: integer("club_id")
+      .notNull()
+      .references(() => clubs.id, { onDelete: "cascade" }),
+    sessionKey: varchar("session_key", { length: 64 }).notNull(),
+    playerName: text("player_name").notNull(),
+    /** "buy_in" or "cash_out". */
+    action: varchar("action", { length: 16 }).notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    /** "pending", "approved" or "dismissed". */
+    status: varchar("status", { length: 16 }).notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("live_session_requests_club_session_idx").on(table.clubId, table.sessionKey, table.status),
   ],
 );
 

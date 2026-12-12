@@ -81,6 +81,7 @@ type NewNight = {
   jackpotCents?: number;
   notes?: string | null;
   bankName?: string | null;
+  stakes?: string | null;
   players: NightPlayer[];
 };
 
@@ -112,6 +113,7 @@ async function recordNight(tx: Executor, night: NewNight): Promise<number | null
       jackpotCents: night.jackpotCents ?? 0,
       notes: night.notes ?? null,
       bankName: night.bankName ?? null,
+      stakes: night.stakes ?? null,
       createdBy: night.createdBy ?? null,
     })
     .onConflictDoNothing({ target: clubSessions.liveSessionKey })
@@ -138,7 +140,14 @@ async function recordNight(tx: Executor, night: NewNight): Promise<number | null
  */
 export async function syncClosedLiveSessions(clubId: number): Promise<number> {
   const pending = await db
-    .select({ key: liveSessions.sessionKey, date: liveSessions.sessionDate, endedBy: liveSessions.endedBy, resolution: liveSessions.balanceResolution })
+    .select({
+      key: liveSessions.sessionKey,
+      date: liveSessions.sessionDate,
+      endedBy: liveSessions.endedBy,
+      resolution: liveSessions.balanceResolution,
+      bankName: liveSessions.bankName,
+      stakes: liveSessions.stakes,
+    })
     .from(liveSessions)
     .where(
       and(
@@ -178,6 +187,8 @@ export async function syncClosedLiveSessions(clubId: number): Promise<number> {
         liveSessionKey: session.key,
         createdBy: session.endedBy,
         jackpotCents: balanced.jackpotCents,
+        bankName: session.bankName,
+        stakes: session.stakes,
         players: balanced.players,
       }),
     );
@@ -372,6 +383,7 @@ export async function recordManualNight(
     createdBy: string;
     jackpotCents?: number;
     bankName?: string | null;
+    stakes?: string | null;
   },
 ): Promise<ManualNightResult | { error: string }> {
   let nightPlayers = input.players;
@@ -399,6 +411,7 @@ export async function recordManualNight(
       jackpotCents,
       notes: input.notes,
       bankName,
+      stakes: input.stakes ?? null,
       players: nightPlayers,
     }),
   );
@@ -435,6 +448,30 @@ export async function listNightNotes(clubId: number): Promise<Record<number, str
     .from(clubSessions)
     .where(and(eq(clubSessions.clubId, clubId), sql`${clubSessions.notes} IS NOT NULL`));
   return Object.fromEntries(rows.map((row) => [row.id, row.notes as string]));
+}
+
+/** Every night's stakes label for the club, by night id. Only nights that have one. */
+export async function listNightStakes(clubId: number): Promise<Record<number, string>> {
+  await syncClosedLiveSessions(clubId);
+  const rows = await db
+    .select({ id: clubSessions.id, stakes: clubSessions.stakes })
+    .from(clubSessions)
+    .where(and(eq(clubSessions.clubId, clubId), sql`${clubSessions.stakes} IS NOT NULL`));
+  return Object.fromEntries(rows.map((row) => [row.id, row.stakes as string]));
+}
+
+/** Sets or clears a recorded night's stakes label. False when the night isn't this club's. */
+export async function setNightStakes(clubId: number, id: number, stakes: string | null): Promise<boolean> {
+  const rows = await db
+    .update(clubSessions)
+    .set({ stakes })
+    .where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.id, id)))
+    .returning({ id: clubSessions.id, liveKey: clubSessions.liveSessionKey });
+  if (rows.length === 0) return false;
+  if (rows[0].liveKey) {
+    await db.update(liveSessions).set({ stakes }).where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.sessionKey, rows[0].liveKey)));
+  }
+  return true;
 }
 
 export async function listClubNights(clubId: number) {
@@ -676,6 +713,8 @@ export type RecordedNightChange = {
   notes?: string | null;
   /** Omitted keeps the bank; null clears it. */
   bankName?: string | null;
+  /** Omitted keeps the stakes; null clears them. */
+  stakes?: string | null;
   by: string;
 };
 
@@ -742,6 +781,7 @@ export async function updateNight(clubId: number, id: number, change: RecordedNi
         jackpotCents,
         bankName,
         ...(change.notes !== undefined ? { notes: change.notes } : {}),
+        ...(change.stakes !== undefined ? { stakes: change.stakes } : {}),
       })
       .where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.id, id)));
     await tx.delete(sessionResults).where(eq(sessionResults.sessionId, id));

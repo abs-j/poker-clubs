@@ -11,6 +11,7 @@ export type ScheduleInput = {
   title: string | null;
   location: string | null;
   buyInCents: number | null;
+  stakes: string | null;
   note: string | null;
   repeat: Repeat;
   seats: number | null;
@@ -40,6 +41,7 @@ export function checkScheduleInput(body: unknown, now = new Date()): { value: Sc
     if (!Number.isInteger(seats) || seats < 2 || seats > 200) return { error: "Seats should be between 2 and 200." };
   }
   const repeat: Repeat = input.repeat === "weekly" || input.repeat === "fortnightly" ? input.repeat : "none";
+  const stakes = text(input.stakes, 32);
   return {
     value: {
       startsAt,
@@ -47,6 +49,7 @@ export function checkScheduleInput(body: unknown, now = new Date()): { value: Sc
       title: text(input.title, 80),
       location: text(input.location, 120),
       buyInCents,
+      stakes: input.kind === "tournament" ? null : stakes,
       note: text(input.note, 500),
       repeat,
       seats,

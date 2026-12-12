@@ -3,13 +3,14 @@
 // The same results screen enters a finished tournament by hand or edits a saved one.
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Crown, MoreHorizontal, Plus, RotateCcw, Trash2, UserPlus } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, Crown, Maximize2, MoreHorizontal, Pause, Play, Plus, RotateCcw, SkipBack, SkipForward, Trash2, UserPlus, Volume2, VolumeX, X } from "lucide-react";
 import { accountApi } from "@/lib/account-api";
 import { clubToday } from "@/lib/club-format";
+import { CLOCK_PRESETS, advanceClock, averageStack, createClock, fmtChips, formatBlindLevel, formatClockTime, normalizeLevels, nudgeClockSeconds, playLevelChime, stepClockLevel, toggleClockRunning, type BlindLevel, type TourneyClockState } from "@/lib/tourney-clock";
 import { useClub } from "../data";
 import { dayLabel, errorText, firstName, money, netTone, ordinal, placeColor, plural, round2, samePerson } from "../format";
 import { useNav } from "../nav";
-import { Avatar, Card, ErrorLine, FooterBar, MoneyInput, NameSearch, PickGrid, SEARCH_FROM, SectionTitle, Seg, Sheet, Spinner, SubHeader, useBusy, useConfirm, useToast } from "../ui";
+import { Avatar, Card, ErrorLine, FooterBar, MoneyInput, NameSearch, PickGrid, PrizeSplitPicker, SEARCH_FROM, SPLIT_PRESETS, SectionTitle, Sheet, Spinner, SubHeader, useBusy, useConfirm, useToast } from "../ui";
 import { matchName } from "@/lib/regulars";
 import { AddNameSheet } from "./record";
 
@@ -21,7 +22,9 @@ export type LocalTourney = {
   buyIn: number;
   bounty: number;
   topUp: number;
+  startingStack?: number;
   shares: { first: number; second: number; third: number };
+  clock?: TourneyClockState | null;
   startedAt: string;
   players: Array<{ name: string; entries: number; knockouts: number; out: boolean; topUp: boolean; koBy: string | null }>;
   /** Names in the order they went out. */
@@ -62,13 +65,15 @@ export function workOut(rows: Row[], rules: Rules) {
   if (!anyPayout) {
     const weights = ([[1, rules.shares.first], [2, rules.shares.second], [3, rules.shares.third]] as Array<[number, number]>).filter(([place, w]) => w > 0 && placed.includes(place));
     const sum = weights.reduce((a, [, w]) => a + w, 0);
-    let paid = 0;
-    for (const [place, w] of weights) {
-      const share = round2((pool * w) / sum);
-      auto.set(place, share);
-      paid += share;
+    if (sum > 0) {
+      let paid = 0;
+      for (const [place, w] of weights) {
+        const share = round2((pool * w) / sum);
+        auto.set(place, share);
+        paid += share;
+      }
+      if (weights.length) auto.set(weights[0][0], round2((auto.get(weights[0][0]) ?? 0) + pool - paid));
     }
-    if (weights.length) auto.set(weights[0][0], round2((auto.get(weights[0][0]) ?? 0) + pool - paid));
   }
   const results = rows.map((r, index) => {
     const prize = r.payout.trim() !== "" ? round2(Number(r.payout) || 0) : placed[index] ? auto.get(placed[index] as number) ?? 0 : 0;
@@ -104,6 +109,8 @@ export function TourneyScreen() {
   const [find, setFind] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [levelsOpen, setLevelsOpen] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
   const update = (change: (draft: LocalTourney) => void) =>
     setT((current) => {
       if (!current) return current;
@@ -112,6 +119,28 @@ export function TourneyScreen() {
       saveTourney(slug, next);
       return next;
     });
+
+  const clockRunning = t?.clock?.running === true;
+  useEffect(() => {
+    if (!clockRunning) return;
+    let shouldChime = false;
+    const tick = () => {
+      shouldChime = false;
+      setT((current) => {
+        if (!current?.clock?.running) return current;
+        const { clock, levelChanged } = advanceClock(current.clock, Date.now());
+        if (clock === current.clock) return current;
+        if (levelChanged && clock.soundOn) shouldChime = true;
+        const next = { ...current, clock };
+        saveTourney(slug, next);
+        return next;
+      });
+      if (shouldChime) playLevelChime();
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [clockRunning, slug]);
 
   if (!t) {
     return (
@@ -130,7 +159,13 @@ export function TourneyScreen() {
   const calc = workOut(liveRows(t), t);
   const still = t.players.filter((p) => !p.out);
   const tops = t.players.filter((p) => p.topUp).length;
+  const totalEntries = t.players.reduce((sum, p) => sum + p.entries, 0);
+  const avgStack = averageStack(t.startingStack ?? 0, totalEntries, still.length);
   const n = t.players.length;
+  const clock = t.clock ?? null;
+  const curLevel = clock ? clock.levels[clock.levelIndex] ?? clock.levels[0] : null;
+  const nextLevel = clock && clock.levelIndex + 1 < clock.levels.length ? clock.levels[clock.levelIndex + 1] : null;
+  const levelProgress = clock && curLevel ? Math.max(0, Math.min(100, (1 - clock.remainingSeconds / Math.max(1, curLevel.minutes * 60)) * 100)) : 0;
   const lastBust = t.busts[t.busts.length - 1];
   const outRows = t.busts.map((name, k) => ({ name, place: n - k })).reverse();
   if (still.length === 1) outRows.unshift({ name: still[0].name, place: 1 });
@@ -170,7 +205,126 @@ export function TourneyScreen() {
           <div className="relative mt-3 flex justify-center gap-4 text-xs text-muted-foreground">
             <span>1st {t.shares.first}%</span>{t.shares.second > 0 && <span>2nd {t.shares.second}%</span>}{t.shares.third > 0 && <span>3rd {t.shares.third}%</span>}
           </div>
+          {avgStack !== null && (
+            <p data-testid="text-avg-stack" className="relative mt-2 text-xs font-semibold text-violet">
+              Start {fmtChips(t.startingStack ?? 0)} · Avg stack {fmtChips(avgStack)}
+            </p>
+          )}
         </Card>
+
+        {clock && curLevel ? (
+          <Card className="mt-3 p-4" testId="card-blind-clock">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-violet/15 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-violet">
+                  {curLevel.isBreak ? "BREAK" : `LEVEL ${clock.levelIndex + 1}`}
+                </span>
+                {nextLevel && (
+                  <span className="text-xs text-muted-foreground">Next {formatBlindLevel(nextLevel)}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={clock.soundOn ? "Mute blind alert" : "Enable blind alert"}
+                  onClick={() => update((d) => { if (d.clock) d.clock.soundOn = !d.clock.soundOn; })}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] text-muted-foreground"
+                >
+                  {clock.soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  data-testid="button-edit-levels"
+                  onClick={() => setLevelsOpen(true)}
+                  className="h-8 rounded-lg bg-white/[0.04] px-2.5 text-xs font-semibold text-muted-foreground"
+                >
+                  Levels
+                </button>
+                <button
+                  type="button"
+                  aria-label="Full screen room display"
+                  data-testid="button-room-display"
+                  onClick={() => setRoomOpen(true)}
+                  className="flex h-8 items-center gap-1 rounded-lg bg-violet/15 px-2.5 text-xs font-bold text-violet"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />TV
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div>
+                <p className="lbl">{curLevel.isBreak ? "Break" : "Blinds"}</p>
+                <p data-testid="text-clock-blinds" className="disp num text-[28px] font-bold leading-tight">{formatBlindLevel(curLevel)}</p>
+              </div>
+              <p data-testid="text-clock-time" className={`disp num text-[40px] font-bold leading-none ${clock.remainingSeconds <= 60 && clock.running ? "text-gold" : ""}`}>
+                {formatClockTime(clock.remainingSeconds)}
+              </p>
+            </div>
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-violet transition-all" style={{ width: `${levelProgress}%` }} />
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                aria-label="Previous blind level"
+                data-testid="button-clock-prev"
+                disabled={clock.levelIndex === 0}
+                onClick={() => update((d) => { if (d.clock) d.clock = stepClockLevel(d.clock, -1, Date.now()); })}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E212B] disabled:opacity-40"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="button-clock-minus"
+                onClick={() => update((d) => { if (d.clock) d.clock = nudgeClockSeconds(d.clock, -60, Date.now()); })}
+                className="h-10 rounded-xl bg-[#1E212B] px-3 text-xs font-bold"
+              >
+                -1m
+              </button>
+              <button
+                type="button"
+                data-testid="button-clock-toggle"
+                onClick={() => update((d) => { if (d.clock) d.clock = toggleClockRunning(d.clock, Date.now()); })}
+                className="btn btn-v btn-sm flex-1"
+              >
+                {clock.running ? <><Pause className="h-4 w-4" />Pause</> : <><Play className="h-4 w-4" />Start</>}
+              </button>
+              <button
+                type="button"
+                data-testid="button-clock-plus"
+                onClick={() => update((d) => { if (d.clock) d.clock = nudgeClockSeconds(d.clock, 60, Date.now()); })}
+                className="h-10 rounded-xl bg-[#1E212B] px-3 text-xs font-bold"
+              >
+                +1m
+              </button>
+              <button
+                type="button"
+                aria-label="Next blind level"
+                data-testid="button-clock-next"
+                disabled={clock.levelIndex >= clock.levels.length - 1}
+                onClick={() => update((d) => { if (d.clock) d.clock = stepClockLevel(d.clock, 1, Date.now()); })}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E212B] disabled:opacity-40"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+            </div>
+          </Card>
+        ) : (
+          <button
+            type="button"
+            data-testid="button-add-clock"
+            onClick={() => update((d) => { d.clock = createClock("standard"); })}
+            className="card mt-3 flex w-full items-center justify-between px-4 py-3 text-left"
+          >
+            <span className="flex items-center gap-2.5 text-sm font-semibold">
+              <Clock className="h-4 w-4 text-violet" />Turn on blind clock
+            </span>
+            <span className="text-xs font-bold text-violet">Standard 15m</span>
+          </button>
+        )}
 
         {still.length > SEARCH_FROM && (
           <div className="mt-3"><NameSearch value={find} onChange={setFind} placeholder={`Find a player (${still.length} still in)`} testId="input-find-tourney" /></div>
@@ -253,11 +407,171 @@ export function TourneyScreen() {
       />
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Tournament" line={`${dayLabel(t.date)} · ${money(t.buyIn)} buy-in`}>
         <p className="mt-3 text-sm text-muted-foreground">It's kept on this phone until you save the results.</p>
+        {clock && (
+          <div className="mt-4 grid gap-2">
+            <button type="button" className="btn btn-s" onClick={() => { setMenuOpen(false); setRoomOpen(true); }}><Maximize2 className="h-4 w-4" />Full-screen TV display</button>
+            <button type="button" className="btn btn-s" onClick={() => { setMenuOpen(false); setLevelsOpen(true); }}><Clock className="h-4 w-4" />Edit blind levels</button>
+          </div>
+        )}
         <button type="button" className="btn btn-d mt-4" onClick={() => { setMenuOpen(false); confirm({ title: "Discard this tournament?", line: "Nothing from it is saved.", action: "Discard", run: () => { saveTourney(slug, null); toast("Tournament discarded"); nav.goTab("record"); } }); }}>
           <Trash2 className="h-5 w-5" />Discard tournament
         </button>
       </Sheet>
+      {clock && (
+        <BlindLevelsSheet
+          open={levelsOpen}
+          onClose={() => setLevelsOpen(false)}
+          levels={clock.levels}
+          onSave={(levels) => {
+            update((d) => {
+              if (!d.clock) return;
+              const idx = Math.min(d.clock.levelIndex, levels.length - 1);
+              d.clock = { ...d.clock, presetId: "custom", levels, levelIndex: idx, remainingSeconds: levels[idx].minutes * 60, running: false, lastTickAt: null };
+            });
+            setLevelsOpen(false);
+            toast("Blind levels updated");
+          }}
+        />
+      )}
+      {roomOpen && clock && curLevel && (
+        <div
+          data-testid="room-display"
+          className="fixed inset-0 z-50 flex flex-col justify-between bg-[#0B0D11] p-6 text-foreground sm:p-10"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-violet">{club.title}</p>
+              <h2 className="disp text-xl font-bold sm:text-2xl">{t.title || "Tournament"} · {dayLabel(t.date)}</h2>
+            </div>
+            <button
+              type="button"
+              data-testid="button-close-room"
+              onClick={() => setRoomOpen(false)}
+              className="flex h-11 items-center gap-1.5 rounded-full bg-white/10 px-4 text-sm font-bold"
+            >
+              <X className="h-4 w-4" />Close
+            </button>
+          </div>
+
+          <div className="my-auto text-center">
+            <span className="inline-block rounded-full bg-violet/20 px-4 py-1 text-sm font-bold tracking-widest text-violet">
+              {curLevel.isBreak ? "BREAK" : `LEVEL ${clock.levelIndex + 1} OF ${clock.levels.length}`}
+            </span>
+            <p className={`disp num mt-4 text-[72px] font-bold leading-none sm:text-[120px] ${clock.remainingSeconds <= 60 && clock.running ? "text-gold" : ""}`}>
+              {formatClockTime(clock.remainingSeconds)}
+            </p>
+            <p className="disp num mt-4 text-[32px] font-bold text-lime sm:text-[48px]">{formatBlindLevel(curLevel)}</p>
+            {nextLevel && (
+              <p className="mt-2 text-base text-muted-foreground sm:text-lg">Up next: {formatBlindLevel(nextLevel)} ({nextLevel.minutes}m)</p>
+            )}
+            <div className="mt-6 flex justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => update((d) => { if (d.clock) d.clock = toggleClockRunning(d.clock, Date.now()); })}
+                className="btn btn-v px-6"
+              >
+                {clock.running ? <><Pause className="h-5 w-5" />Pause clock</> : <><Play className="h-5 w-5" />Start clock</>}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              { label: "Players left", value: `${still.length} / ${n}` },
+              { label: "Prize pool", value: money(calc.pool) },
+              { label: "Total entries", value: String(totalEntries) },
+              { label: "Avg stack", value: avgStack !== null ? fmtChips(avgStack) : "—" },
+            ].map((item) => (
+              <div key={item.label} className="rounded-2xl border border-white/10 bg-white/[0.04] p-3 text-center">
+                <p className="lbl">{item.label}</p>
+                <p className="disp num mt-1 text-xl font-bold sm:text-2xl">{item.value}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Shared custom blind-level editor sheet for tournament setup and live table adjustments. */
+export function BlindLevelsSheet({
+  open,
+  onClose,
+  levels,
+  onSave,
+}: {
+  open: boolean;
+  onClose: () => void;
+  levels: BlindLevel[];
+  onSave: (levels: BlindLevel[]) => void;
+}) {
+  const [rows, setRows] = useState<BlindLevel[]>(() => levels.map((l) => ({ ...l })));
+  useEffect(() => {
+    if (open) setRows(levels.map((l) => ({ ...l })));
+  }, [open, levels]);
+
+  const setPart = (index: number, patch: Partial<BlindLevel>) => {
+    setRows((cur) => cur.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  };
+  const intVal = (raw: string) => Math.max(0, Number(raw.replace(/\D/g, "")) || 0);
+
+  return (
+    <Sheet open={open} onClose={onClose} title="Blind structure" line="Edit small blind, big blind, ante and level length." testId="sheet-blind-levels">
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {(["turbo", "standard", "deep"] as const).map((id) => (
+          <button key={id} type="button" className="chip" onClick={() => setRows(CLOCK_PRESETS[id].levels.map((l) => ({ ...l })))}>
+            {CLOCK_PRESETS[id].label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 max-h-[45vh] space-y-2 overflow-y-auto pr-1">
+        {rows.map((lvl, index) => (
+          <div key={index} className="flex items-center gap-1.5 rounded-2xl bg-[#1B1E27] p-2">
+            <span className="disp num w-7 text-center text-xs font-bold text-muted-foreground">{lvl.isBreak ? "BRK" : `L${index + 1}`}</span>
+            {lvl.isBreak ? (
+              <span className="flex-1 text-xs font-semibold text-gold">{lvl.label || "Break"}</span>
+            ) : (
+              <>
+                <input aria-label={`Level ${index + 1} small blind`} type="text" inputMode="numeric" value={lvl.sb} onChange={(e) => setPart(index, { sb: intVal(e.target.value) })} className="field h-9 w-16 px-2 py-0 text-center text-xs num" placeholder="SB" />
+                <span className="text-xs text-muted-foreground">/</span>
+                <input aria-label={`Level ${index + 1} big blind`} type="text" inputMode="numeric" value={lvl.bb} onChange={(e) => setPart(index, { bb: intVal(e.target.value) })} className="field h-9 w-16 px-2 py-0 text-center text-xs num" placeholder="BB" />
+                <input aria-label={`Level ${index + 1} ante`} type="text" inputMode="numeric" value={lvl.ante} onChange={(e) => setPart(index, { ante: intVal(e.target.value) })} className="field h-9 w-14 px-2 py-0 text-center text-xs num" placeholder="Ante" />
+              </>
+            )}
+            <input aria-label={`Level ${index + 1} minutes`} type="text" inputMode="numeric" value={lvl.minutes} onChange={(e) => setPart(index, { minutes: Math.max(1, intVal(e.target.value)) })} className="field h-9 w-12 px-1.5 py-0 text-center text-xs num" placeholder="Min" />
+            <span className="text-[11px] text-muted-foreground">m</span>
+            {rows.length > 1 && (
+              <button type="button" aria-label={`Remove level ${index + 1}`} onClick={() => setRows((cur) => cur.filter((_, i) => i !== index))} className="flex h-8 w-8 items-center justify-center rounded-lg text-coral">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          className="btn btn-s btn-sm flex-1"
+          onClick={() => {
+            const last = [...rows].reverse().find((r) => !r.isBreak) ?? { sb: 100, bb: 200, ante: 0, minutes: 15 };
+            setRows((cur) => [...cur, { sb: last.sb * 2, bb: last.bb * 2, ante: last.ante ? last.ante * 2 : 0, minutes: last.minutes }]);
+          }}
+        >
+          + Level
+        </button>
+        <button
+          type="button"
+          className="btn btn-s btn-sm flex-1"
+          onClick={() => setRows((cur) => [...cur, { sb: 0, bb: 0, ante: 0, minutes: 10, isBreak: true, label: "Break" }])}
+        >
+          + Break
+        </button>
+      </div>
+      <button type="button" className="btn btn-v mt-4" data-testid="button-save-levels" onClick={() => onSave(normalizeLevels(rows))}>
+        Save levels
+      </button>
+    </Sheet>
   );
 }
 
@@ -274,12 +588,6 @@ type Draft = {
   keep: { venue: string | null; notes: string | null; startingStack: number; winnerKeepsBounty: boolean };
 };
 
-const SPLIT_PRESETS = [
-  { id: "top3", label: "Top 3", shares: { first: 50, second: 30, third: 20 } },
-  { id: "top2", label: "Top 2", shares: { first: 65, second: 35, third: 0 } },
-  { id: "winner", label: "Winner", shares: { first: 100, second: 0, third: 0 } },
-];
-
 export function TourneyResultScreen({ tournamentId }: { tournamentId?: number }) {
   const club = useClub();
   const nav = useNav();
@@ -290,9 +598,9 @@ export function TourneyResultScreen({ tournamentId }: { tournamentId?: number })
   const saved = useQuery({ queryKey: ["tournament", tournamentId], queryFn: () => accountApi.getTournament(tournamentId as number), enabled: tournamentId !== undefined });
   const [draft, setDraft] = useState<Draft | null>(() =>
     local
-      ? { date: local.date, title: local.title, buyIn: String(local.buyIn), bounty: String(local.bounty), topUp: String(local.topUp), shares: local.shares, rows: liveRows(local), keep: { venue: null, notes: null, startingStack: 0, winnerKeepsBounty: false } }
+      ? { date: local.date, title: local.title, buyIn: String(local.buyIn), bounty: String(local.bounty), topUp: String(local.topUp), shares: local.shares, rows: liveRows(local), keep: { venue: null, notes: null, startingStack: local.startingStack ?? 0, winnerKeepsBounty: false } }
       : tournamentId === undefined
-        ? { date: clubToday(), title: "", buyIn: "20", bounty: "0", topUp: "0", shares: SPLIT_PRESETS[0].shares, rows: [], keep: { venue: null, notes: null, startingStack: 0, winnerKeepsBounty: false } }
+        ? { date: clubToday(), title: "", buyIn: "10", bounty: "0", topUp: "0", shares: SPLIT_PRESETS[0].shares, rows: [], keep: { venue: null, notes: null, startingStack: 0, winnerKeepsBounty: false } }
         : null,
   );
   const [editRow, setEditRow] = useState<number | null>(null);
@@ -328,12 +636,15 @@ export function TourneyResultScreen({ tournamentId }: { tournamentId?: number })
     rows[target] = { ...rows[target], unplaced: false };
     set({ rows });
   };
-  const preset = SPLIT_PRESETS.find((p) => p.shares.first === draft.shares.first && p.shares.second === draft.shares.second && p.shares.third === draft.shares.third)?.id ?? "custom";
   const editing = tournamentId !== undefined;
 
   const save = () =>
     run(async () => {
       if (draft.rows.length < 2) throw new Error("Add at least two players.");
+      const totalShare = draft.shares.first + draft.shares.second + draft.shares.third;
+      if (!draft.rows.some((r) => r.payout.trim() !== "") && (totalShare <= 0 || totalShare > 100)) {
+        throw new Error("Prize shares must total between 1% and 100%.");
+      }
       const body = {
         date: draft.date,
         title: draft.title.trim(),
@@ -387,8 +698,18 @@ export function TourneyResultScreen({ tournamentId }: { tournamentId?: number })
             <div><MoneyInput id="tr-bounty" label="Bounty per KO" value={draft.bounty} onChange={(v) => set({ bounty: v })} /></div>
             <div><MoneyInput id="tr-topup" label="Top-up" value={draft.topUp} onChange={(v) => set({ topUp: v })} testId="input-topup" /></div>
           </div>
+          <label className="flabel" htmlFor="tr-stack">Starting chips (optional)</label>
+          <input
+            id="tr-stack"
+            type="text"
+            inputMode="numeric"
+            className="field"
+            value={draft.keep.startingStack > 0 ? String(draft.keep.startingStack) : ""}
+            onChange={(e) => set({ keep: { ...draft.keep, startingStack: Math.max(0, Number(e.target.value.replace(/\D/g, "")) || 0) } })}
+            placeholder="0 (optional)"
+          />
           <p className="flabel">Prizes go to</p>
-          <Seg value={preset} onChange={(id) => { const p = SPLIT_PRESETS.find((x) => x.id === id); if (p) set({ shares: p.shares }); }} label="Prize split" options={[...SPLIT_PRESETS.map((p) => ({ id: p.id, label: p.label })), ...(preset === "custom" ? [{ id: "custom", label: `${draft.shares.first}/${draft.shares.second}/${draft.shares.third}` }] : [])]} />
+          <PrizeSplitPicker shares={draft.shares} onChange={(shares) => set({ shares })} />
         </Card>
 
         <SectionTitle right={<span className="text-xs text-muted-foreground">Tap a player to change them</span>}>Places</SectionTitle>

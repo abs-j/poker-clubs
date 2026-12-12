@@ -6,6 +6,7 @@ import {
   db,
   liveActivityEventComments,
   liveActivityEvents,
+  liveSessionRequests,
   liveSessions,
   memberships,
   players,
@@ -26,6 +27,7 @@ import {
   calculateLivePlayerTotals,
   chooseLedgerDate,
   cleanNotesPlayers,
+  cleanStakes,
   liveLedgerSessionDate,
   resolveCurrentLiveSession,
   shouldDiscardEmptyLiveSession,
@@ -542,8 +544,9 @@ export async function createLiveActivityEvent(input: {
   attributedPlayer?: string;
   comment?: string;
 }): Promise<LiveActivitySnapshot> {
-  if (input.amount <= 0 || !Number.isFinite(input.amount)) {
-    throw new Error("Enter a positive amount.");
+  const invalidAmount = input.action === "cash_out" ? input.amount < 0 : input.amount <= 0;
+  if (invalidAmount || !Number.isFinite(input.amount)) {
+    throw new Error(input.action === "cash_out" ? "Enter zero or a positive cash-out amount." : "Enter a positive amount.");
   }
 
   const eventId = input.eventId ?? randomUUID();
@@ -610,8 +613,9 @@ export async function updateLiveActivityEvent(input: {
   attributedPlayer?: string;
   comment: string;
 }): Promise<LiveActivitySnapshot> {
-  if (input.amount <= 0 || !Number.isFinite(input.amount)) {
-    throw new Error("Enter a positive amount.");
+  const invalidAmount = input.action === "cash_out" ? input.amount < 0 : input.amount <= 0;
+  if (invalidAmount || !Number.isFinite(input.amount)) {
+    throw new Error(input.action === "cash_out" ? "Enter zero or a positive cash-out amount." : "Enter a positive amount.");
   }
   const comment = input.comment.trim();
   if (!comment || comment.length > 500) {
@@ -727,10 +731,19 @@ export async function deleteLiveActivityEvent(
 }
 
 /** Starts a night for `date` (tonight when omitted; a past date catches a night up after the fact). */
-export async function startLiveSession(memberName: string, clubId: number, date?: string): Promise<LiveActivitySnapshot> {
+export async function startLiveSession(
+  memberName: string,
+  clubId: number,
+  date?: string,
+  rawStakes?: unknown,
+  rawBank?: unknown,
+): Promise<LiveActivitySnapshot> {
   const timeZone = await clubTimezone(clubId);
   const chosen = chooseLedgerDate(date, liveLedgerSessionDate(new Date(), timeZone));
   if ("error" in chosen) throw new LiveSessionInputError(chosen.error);
+  const stakes = cleanStakes(rawStakes);
+  if (stakes === undefined) throw new LiveSessionInputError("Keep the stakes under 32 characters.");
+  const bankCandidate = typeof rawBank === "string" ? rawBank.trim().replace(/\s+/g, " ").slice(0, 80) : "";
   const sessionDate = chosen.date;
   await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(0, hashtext('live-session'))`);
@@ -743,6 +756,16 @@ export async function startLiveSession(memberName: string, clubId: number, date?
       .for("update");
 
     if (openSession) return;
+
+    let bankName: string | null = null;
+    if (bankCandidate) {
+      const [player] = await tx
+        .select({ displayName: players.displayName })
+        .from(players)
+        .where(and(eq(players.clubId, clubId), eq(players.nameKey, nameKey(bankCandidate))))
+        .limit(1);
+      bankName = player?.displayName ?? bankCandidate;
+    }
 
     const [existing] = await tx
       .select()
@@ -759,13 +782,15 @@ export async function startLiveSession(memberName: string, clubId: number, date?
         sessionDate,
         status: "open",
         startedBy: memberName,
+        bankName,
+        stakes,
         settleUp: true,
       });
     } else if (existing.status === "finalizing") {
       // Recover sessions left mid-close by the older sheet-finalization flow.
       await tx
         .update(liveSessions)
-        .set({ status: "open", endedBy: null, endedAt: null })
+        .set({ status: "open", endedBy: null, endedAt: null, stakes: stakes ?? existing.stakes, bankName: bankName ?? existing.bankName })
         .where(eq(liveSessions.sessionKey, existing.sessionKey));
     }
   });
@@ -939,13 +964,24 @@ export class LiveSessionInputError extends Error {
   }
 }
 
+export type LiveSessionRequest = {
+  id: number;
+  playerName: string;
+  action: LiveActivityAction;
+  amount: number;
+  createdAt: string;
+};
+
 export type LiveSessionRole = {
   hostName: string | null;
   bankName: string | null;
+  stakes: string | null;
   canManage: boolean;
   status: "open" | "ended" | "none";
   /** The recorded night of the latest closed session, once it has been recorded. Used for settle-up. */
   nightId: number | null;
+  /** Member buy-in or chip-count cash-out requests waiting for host approval. */
+  requests: LiveSessionRequest[];
 };
 
 /** The open night, or failing that the latest closed one. */
@@ -969,7 +1005,7 @@ async function currentSession(clubId: number) {
 export async function liveSessionRole(actor: LedgerActor, clubId: number): Promise<LiveSessionRole> {
   const current = await currentSession(clubId);
   // An admin can record a tournament or a jackpot payout even before the club's first night.
-  if (!current) return { hostName: null, bankName: null, canManage: actor.isAdmin, status: "none", nightId: null };
+  if (!current) return { hostName: null, bankName: null, stakes: null, canManage: actor.isAdmin, status: "none", nightId: null, requests: [] };
   const { session, status } = current;
   const hostName = hostOf(session);
   let nightId: number | null = null;
@@ -981,13 +1017,125 @@ export async function liveSessionRole(actor: LedgerActor, clubId: number): Promi
       .limit(1);
     nightId = night?.id ?? null;
   }
+  const pending = status === "open"
+    ? await db
+        .select()
+        .from(liveSessionRequests)
+        .where(and(eq(liveSessionRequests.clubId, clubId), eq(liveSessionRequests.sessionKey, session.sessionKey), eq(liveSessionRequests.status, "pending")))
+        .orderBy(asc(liveSessionRequests.createdAt), asc(liveSessionRequests.id))
+    : [];
   return {
     hostName,
     bankName: session.bankName ?? null,
+    stakes: session.stakes ?? null,
     canManage: canManageNight(actor, hostName),
     status,
     nightId,
+    requests: pending.map((r) => ({
+      id: r.id,
+      playerName: r.playerName,
+      action: r.action === "cash_out" ? "cash_out" : "buy_in",
+      amount: centsToAmount(r.amountCents),
+      createdAt: r.createdAt.toISOString(),
+    })),
   };
+}
+
+/** Sets or clears the stakes / game type label on the current session (and its recorded night, if closed). */
+export async function setLiveSessionStakes(actor: LedgerActor, clubId: number, rawStakes: unknown): Promise<LiveSessionRole> {
+  const current = await currentSession(clubId);
+  if (!current) throw new LiveSessionInputError("Start a night before setting the stakes.");
+  if (!canManageNight(actor, hostOf(current.session))) {
+    throw new LedgerPermissionError("Only the host or an admin can change the stakes.");
+  }
+  const stakes = cleanStakes(rawStakes);
+  if (stakes === undefined) throw new LiveSessionInputError("Keep the stakes under 32 characters.");
+  await db
+    .update(liveSessions)
+    .set({ stakes })
+    .where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.sessionKey, current.session.sessionKey)));
+  await db
+    .update(clubSessions)
+    .set({ stakes })
+    .where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.liveSessionKey, current.session.sessionKey)));
+  return liveSessionRole(actor, clubId);
+}
+
+/** Watching member submits a buy-in or chip-count cash-out request for the host to approve. */
+export async function createLiveSessionRequest(
+  memberName: string,
+  clubId: number,
+  action: LiveActivityAction,
+  amount: number,
+): Promise<LiveSessionRole> {
+  const invalid = action === "cash_out" ? amount < 0 : amount <= 0;
+  if (!Number.isFinite(amount) || invalid || amount > 100_000) {
+    throw new LiveSessionInputError(action === "cash_out" ? "Enter zero or a positive cash-out amount." : "Enter an amount above zero.");
+  }
+  const [open] = await db
+    .select({ sessionKey: liveSessions.sessionKey })
+    .from(liveSessions)
+    .where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.status, "open")))
+    .orderBy(asc(liveSessions.startedAt))
+    .limit(1);
+  if (!open) throw new LiveSessionInputError("There is no open game right now.");
+  const pending = await db
+    .select({ id: liveSessionRequests.id })
+    .from(liveSessionRequests)
+    .where(and(eq(liveSessionRequests.clubId, clubId), eq(liveSessionRequests.sessionKey, open.sessionKey), eq(liveSessionRequests.status, "pending")));
+  if (pending.length >= 20) {
+    throw new LiveSessionInputError("Too many waiting requests. Ask the host to clear them first.");
+  }
+  await db.insert(liveSessionRequests).values({
+    clubId,
+    sessionKey: open.sessionKey,
+    playerName: memberName,
+    action,
+    amountCents: Math.round(amount * 100),
+  });
+  return liveSessionRole({ name: memberName, isAdmin: false }, clubId);
+}
+
+/** Host or admin approves (logs the ledger entry) or dismisses a member's pending request. */
+export async function resolveLiveSessionRequest(
+  actor: LedgerActor,
+  clubId: number,
+  requestId: number,
+  decision: "approve" | "dismiss",
+): Promise<{ snapshot: LiveActivitySnapshot; role: LiveSessionRole }> {
+  const [req] = await db
+    .select()
+    .from(liveSessionRequests)
+    .where(and(eq(liveSessionRequests.id, requestId), eq(liveSessionRequests.clubId, clubId)))
+    .limit(1);
+  if (!req || req.status !== "pending") {
+    throw new LiveSessionInputError("That request was already handled.");
+  }
+  const [session] = await db
+    .select()
+    .from(liveSessions)
+    .where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.sessionKey, req.sessionKey), eq(liveSessions.status, "open")))
+    .limit(1);
+  if (!session) throw new LiveSessionInputError("That game is no longer open.");
+  if (!canManageNight(actor, hostOf(session))) {
+    throw new LedgerPermissionError("Only the host or an admin can approve or dismiss requests.");
+  }
+  if (decision === "approve") {
+    await createLiveActivityEvent({
+      clubId,
+      action: req.action === "cash_out" ? "cash_out" : "buy_in",
+      amount: centsToAmount(req.amountCents),
+      memberName: actor.name,
+      attributedPlayer: req.playerName,
+      comment: "Requested by player",
+    });
+  }
+  await db
+    .update(liveSessionRequests)
+    .set({ status: decision === "approve" ? "approved" : "dismissed" })
+    .where(and(eq(liveSessionRequests.id, requestId), eq(liveSessionRequests.clubId, clubId)));
+  const [snapshot, role] = await Promise.all([getLiveActivitySnapshot(clubId), liveSessionRole(actor, clubId)]);
+  return { snapshot, role };
 }
 
 /**
@@ -1027,10 +1175,16 @@ export async function setLiveSessionBank(actor: LedgerActor, clubId: number, nam
     if (!chosen) throw new Error("That person is not on this club's roster or in tonight's ledger.");
     bankName = chosen;
   }
-  await db
-    .update(liveSessions)
-    .set({ bankName })
-    .where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.sessionKey, current.session.sessionKey)));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(liveSessions)
+      .set({ bankName })
+      .where(and(eq(liveSessions.clubId, clubId), eq(liveSessions.sessionKey, current.session.sessionKey)));
+    await tx
+      .update(clubSessions)
+      .set({ bankName })
+      .where(and(eq(clubSessions.clubId, clubId), eq(clubSessions.liveSessionKey, current.session.sessionKey)));
+  });
   return liveSessionRole(actor, clubId);
 }
 
@@ -1038,7 +1192,7 @@ export async function setLiveSessionBank(actor: LedgerActor, clubId: number, nam
 export async function setLiveSessionHost(actor: LedgerActor, clubId: number, name: string): Promise<LiveSessionRole> {
   const key = nameKey(name);
   if (!key) throw new Error("Choose a member to host this night.");
-  return db.transaction(async (tx) => {
+  await db.transaction(async (tx) => {
     const [session] = await tx
       .select()
       .from(liveSessions)
@@ -1058,8 +1212,9 @@ export async function setLiveSessionHost(actor: LedgerActor, clubId: number, nam
       .limit(1);
     if (!member) throw new Error("That person is not a member of this club.");
     await tx.update(liveSessions).set({ hostName: member.displayName }).where(eq(liveSessions.sessionKey, session.sessionKey));
-    return { hostName: member.displayName, bankName: session.bankName ?? null, canManage: canManageNight(actor, member.displayName), status: "open", nightId: null };
+    return true;
   });
+  return liveSessionRole(actor, clubId);
 }
 
 /**
@@ -1091,6 +1246,7 @@ export async function discardLiveSession(actor: LedgerActor, clubId: number): Pr
       throw new DiscardRefusedError("This game was already saved once. Finish it again, or delete it from Games.");
     }
     // Comments on the entries go with them (on delete cascade).
+    await tx.delete(liveSessionRequests).where(and(eq(liveSessionRequests.clubId, clubId), eq(liveSessionRequests.sessionKey, session.sessionKey)));
     await tx.delete(liveActivityEvents).where(and(eq(liveActivityEvents.clubId, clubId), eq(liveActivityEvents.sessionKey, session.sessionKey)));
     await tx.delete(liveSessions).where(eq(liveSessions.sessionKey, session.sessionKey));
     const [previous] = await tx

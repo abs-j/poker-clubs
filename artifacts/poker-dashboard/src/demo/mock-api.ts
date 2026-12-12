@@ -14,9 +14,13 @@ type Entry = {
   comment: string | null; auditComments: { action: "entry" | "edit" | "delete"; comment: string; createdBy: string; createdAt: string }[];
   occurredAt: string; createdBy: string; createdAt: string; updatedBy: string; updatedAt: string; deleted: boolean; revision: number;
 };
+type LiveSessionRequest = {
+  id: number; playerName: string; action: "buy_in" | "cash_out"; amountCents: number; createdAt: string;
+};
 type LiveSession = {
   sessionKey: string; sessionDate: string; startedBy: string; startedAt: string;
-  endedBy: string | null; endedAt: string | null; entries: Entry[];
+  endedBy: string | null; endedAt: string | null; bankName: string | null; stakes: string | null;
+  requests: LiveSessionRequest[]; entries: Entry[];
 };
 
 const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -34,10 +38,11 @@ function entry(session: Pick<LiveSession, "sessionKey" | "sessionDate">, player:
   };
 }
 
-function seedLedger(key: string, date: string, startedBy: string, startedAgo: number, rows: [string, Action, number, number, string?][], closed: boolean): LiveSession {
+function seedLedger(key: string, date: string, startedBy: string, startedAgo: number, rows: [string, Action, number, number, string?][], closed: boolean, stakes: string | null = null, bankName: string | null = null): LiveSession {
   const session: LiveSession = {
     sessionKey: key, sessionDate: date, startedBy, startedAt: minutesAgo(startedAgo),
-    endedBy: closed ? startedBy : null, endedAt: closed ? minutesAgo(startedAgo - 200) : null, entries: [],
+    endedBy: closed ? startedBy : null, endedAt: closed ? minutesAgo(startedAgo - 200) : null,
+    bankName, stakes, requests: [], entries: [],
   };
   session.entries = rows.map(([player, action, amount, ago, comment]) => entry(session, player, action, amount, ago, startedBy, comment ?? null));
   return session;
@@ -63,11 +68,18 @@ function createState() {
     ["Maya Brooks", "buy_in", 20, 92], ["Sam Carter", "buy_in", 20, 91], ["Nina Okafor", "buy_in", 20, 90], ["Theo Larsen", "buy_in", 20, 90],
     ["Hana Sato", "buy_in", 20, 88], ["Marcus Webb", "buy_in", 20, 87], ["Marcus Webb", "buy_in", 10, 41, "Rebuy after a bad beat"],
     ["Hana Sato", "cash_out", 5, 12, "Left early"],
-  ], false);
+  ], false, "25c/50c", "Maya Brooks");
+  const nightNotes: Record<string, string> = {};
+  const nightStakes: Record<string, string> = {};
+  for (const session of dashboard.sessions.slice(-2)) {
+    nightStakes[String(session.sessionNumber)] = "25c/50c";
+  }
   return {
     dashboard,
     live: current as LiveSession | null,
     history,
+    nightNotes,
+    nightStakes,
     avatars: new Map<string, { key: string; name: string; kind: "preset" | "upload"; preset: string | null; version: number }>(),
   };
 }
@@ -170,8 +182,70 @@ export function installDemoApi() {
         })),
       });
     }
-    if (path === "/api/poker/live-session/role") {
-      return json({ hostName: state.live?.startedBy ?? null, bankName: null, canManage: true, status: !state.live ? "none" : state.live.endedAt ? "ended" : "open", nightId: null });
+    if (path === "/api/clubs/current/night-notes" && method === "GET") return json({ notes: state.nightNotes, stakes: state.nightStakes });
+    const nightNoteMatch = path.match(/^\/api\/clubs\/current\/nights\/(\d+)\/(notes|stakes)$/);
+    if (nightNoteMatch && method === "PUT") {
+      const id = nightNoteMatch[1];
+      if (nightNoteMatch[2] === "notes") {
+        const notes = typeof body?.notes === "string" && body.notes.trim() ? body.notes.trim() : null;
+        if (notes) state.nightNotes[id] = notes;
+        else delete state.nightNotes[id];
+        return json({ id: Number(id), notes });
+      }
+      const stakes = typeof body?.stakes === "string" && body.stakes.trim() ? body.stakes.trim().slice(0, 32) : null;
+      if (stakes) state.nightStakes[id] = stakes;
+      else delete state.nightStakes[id];
+      return json({ id: Number(id), stakes });
+    }
+    const roleResponse = () => ({
+      hostName: state.live?.startedBy ?? null,
+      bankName: state.live?.bankName ?? null,
+      stakes: state.live?.stakes ?? null,
+      canManage: true,
+      status: !state.live ? "none" : state.live.endedAt ? "ended" : "open",
+      nightId: null,
+      requests: state.live?.requests ?? [],
+    });
+    if (path === "/api/poker/live-session/role") return json(roleResponse());
+    if (path === "/api/poker/live-session/host" && method === "POST" && state.live) {
+      if (typeof body?.name === "string" && body.name.trim()) state.live.startedBy = body.name.trim();
+      return json(roleResponse());
+    }
+    if (path === "/api/poker/live-session/bank" && method === "PUT" && state.live) {
+      state.live.bankName = typeof body?.name === "string" && body.name.trim() ? body.name.trim() : null;
+      return json(roleResponse());
+    }
+    if (path === "/api/poker/live-session/stakes" && method === "PUT" && state.live) {
+      state.live.stakes = typeof body?.stakes === "string" && body.stakes.trim() ? body.stakes.trim().slice(0, 32) : null;
+      return json(roleResponse());
+    }
+    if (path === "/api/poker/live-session/request" && method === "POST") {
+      if (!state.live || state.live.endedAt) return json({ error: "No open live table right now." }, 400);
+      const action = body?.action;
+      const amount = Number(body?.amount);
+      if ((action !== "buy_in" && action !== "cash_out") || !Number.isFinite(amount) || (action === "buy_in" ? amount <= 0 : amount < 0)) {
+        return json({ error: action === "cash_out" ? "Enter zero or a positive cash-out amount." : "Enter an amount above zero." }, 400);
+      }
+      state.live.requests.push({
+        id: Math.round(Math.random() * 100_000) + Date.now(),
+        playerName: DEMO_VIEWER,
+        action: body.action,
+        amountCents: Math.round(amount * 100),
+        createdAt: new Date().toISOString(),
+      });
+      return json(roleResponse(), 201);
+    }
+    const reqMatch = path.match(/^\/api\/poker\/live-session\/requests\/(\d+)\/(approve|dismiss)$/);
+    if (reqMatch && method === "POST" && state.live) {
+      const reqId = Number(reqMatch[1]);
+      const decision = reqMatch[2];
+      const reqItem = state.live.requests.find((r) => r.id === reqId);
+      if (!reqItem) return json({ error: "That request was already handled." }, 404);
+      state.live.requests = state.live.requests.filter((r) => r.id !== reqId);
+      if (decision === "approve") {
+        state.live.entries.push(entry(state.live, reqItem.playerName, reqItem.action, round2(reqItem.amountCents / 100), 0, DEMO_VIEWER, "Player request"));
+      }
+      return json({ snapshot: snapshot(), role: roleResponse() });
     }
     if (path === "/api/healthz") return json({ status: "ok" });
     if (path === "/api/poker/dashboard") return json({ ...state.dashboard, lastUpdated: new Date().toISOString() });
@@ -198,7 +272,10 @@ export function installDemoApi() {
     if (path === "/api/poker/live-session/start") {
       if (!state.live || state.live.endedAt) {
         const startedAt = new Date().toISOString();
-        state.live = { sessionKey: `demo-live-${nextId()}`, sessionDate: today(), startedBy: DEMO_VIEWER, startedAt, endedBy: null, endedAt: null, entries: [] };
+        const stakes = typeof body?.stakes === "string" && body.stakes.trim() ? body.stakes.trim().slice(0, 32) : null;
+        const bankName = typeof body?.bank === "string" && body.bank.trim() ? body.bank.trim() : null;
+        const sessionDate = typeof body?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : today();
+        state.live = { sessionKey: `demo-live-${nextId()}`, sessionDate, startedBy: DEMO_VIEWER, startedAt, endedBy: null, endedAt: null, bankName, stakes, requests: [], entries: [] };
       }
       return json(snapshot(), 201);
     }
@@ -219,8 +296,11 @@ export function installDemoApi() {
       if (method === "GET") return json(snapshot());
       if (method === "POST") {
         if (!state.live || state.live.endedAt) return json({ error: "Start a session before adding activity." }, 400);
+        const action = body?.action;
         const amount = Number(body?.amount);
-        if (!(amount > 0) || (body?.action !== "buy_in" && body?.action !== "cash_out")) return json({ error: "Enter an amount above zero." }, 400);
+        if ((action !== "buy_in" && action !== "cash_out") || !Number.isFinite(amount) || (action === "buy_in" ? amount <= 0 : amount < 0)) {
+          return json({ error: action === "cash_out" ? "Enter zero or a positive cash-out amount." : "Enter an amount above zero." }, 400);
+        }
         const player = String(body?.attributedPlayer || DEMO_VIEWER).trim();
         const comment = body?.comment ? String(body.comment) : null;
         const created = entry(state.live, player, body.action, round2(amount), 0, DEMO_VIEWER, comment);

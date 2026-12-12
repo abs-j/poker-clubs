@@ -578,7 +578,7 @@ components:
           enum: [buy_in, cash_out]
         amount:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
         attributedPlayer:
           type: string
           maxLength: 80
@@ -600,7 +600,7 @@ components:
           enum: [buy_in, cash_out]
         amount:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
         attributedPlayer:
           type: string
           maxLength: 80

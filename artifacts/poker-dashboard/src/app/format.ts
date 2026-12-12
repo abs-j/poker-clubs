@@ -96,3 +96,6 @@ export function errorText(error: unknown): string {
 }
 
 export const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+/** Digits and at most one decimal point, for typing micro-stakes or larger amounts cleanly. */
+export const cleanMoneyInput = (value: string) => value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1");

@@ -20,6 +20,21 @@ test("normal live activity entries accept an optional comment", () => {
     }).success,
     true,
   );
+  assert.equal(
+    CreatePokerLiveActivityBody.safeParse({
+      action: "cash_out",
+      amount: 0,
+    }).success,
+    true,
+  );
+  assert.equal(
+    UpdatePokerLiveActivityBody.safeParse({
+      action: "cash_out",
+      amount: 0,
+      comment: "Busted out",
+    }).success,
+    true,
+  );
 });
 
 test("edits and deletes require a comment within the supported length", () => {

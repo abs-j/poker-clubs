@@ -337,8 +337,17 @@ console.log("\nAccounts and clubs");
     expect((await add(guest, "buy_in", 10)).status === 403, "a member who is not the host logged an entry");
     expect((await add(owner, "buy_in", 10, "Smoke Guest")).ok, "host buy-in for the guest failed");
     expect((await add(owner, "buy_in", 10)).ok, "owner buy-in failed");
-    expect((await add(owner, "cash_out", 10, "Smoke Guest")).ok, "host cash-out for the guest failed");
-    expect((await add(owner, "cash_out", 10)).ok, "owner cash-out failed");
+    expect((await add(owner, "buy_in", 0)).status === 400, "zero buy-in was accepted");
+    const zeroCashOut = await add(owner, "cash_out", 0, "Smoke Guest");
+    expect(zeroCashOut.ok, "host zero cash-out for the guest failed");
+    const zeroLedger = await (await api("/api/poker/live-activity", { jar: guest })).json();
+    const zeroEntry = zeroLedger.entries.find((entry) => entry.memberName === "Smoke Guest" && entry.action === "cash_out" && entry.amount === 0);
+    expect(zeroEntry, "zero cash-out entry missing from ledger");
+    expect((await api(`/api/poker/live-activity/${zeroEntry.eventId}`, {
+      jar: owner, method: "PATCH", body: { action: "cash_out", amount: 10, attributedPlayer: "Smoke Guest", comment: "Found chips" },
+    })).ok, "editing zero cash-out failed");
+    const ownerCashOutRes = await add(owner, "cash_out", 10);
+    expect(ownerCashOutRes.ok, "owner cash-out failed");
 
     const ledger = await (await api("/api/poker/live-activity", { jar: guest })).json();
     const theirs = ledger.entries.find((entry) => entry.createdBy === "Pat Imported" && entry.action === "buy_in");
@@ -406,20 +415,37 @@ console.log("\nAccounts and clubs");
     const owedOn = async (jar, id) => (await mineFor(jar)).owed.find((entry) => entry.nightId === id)?.cents ?? 0;
 
     expect((await api("/api/poker/live-session/start", { jar: owner, method: "POST" })).ok, "could not start");
+    expect((await api("/api/poker/live-session/stakes", { jar: guest, method: "PUT", body: { stakes: "5c/10c" } })).status === 403, "a member who is not the host set stakes");
+    const staked = await api("/api/poker/live-session/stakes", { jar: owner, method: "PUT", body: { stakes: "5c/10c" } });
+    expect(staked.ok && (await staked.json()).stakes === "5c/10c", "the host could not set stakes");
+
     expect((await api("/api/poker/live-session/bank", { jar: guest, method: "PUT", body: { name: "Smoke Guest" } })).status === 403, "a member who is not the host set the bank");
     expect((await api("/api/poker/live-session/bank", { jar: owner, method: "PUT", body: { name: "Nobody Here" } })).status === 400, "a stranger was accepted as the bank");
     const banked = await api("/api/poker/live-session/bank", { jar: owner, method: "PUT", body: { name: "smoke guest" } });
     expect(banked.ok && (await banked.json()).bankName === "Smoke Guest", "the host could not choose the bank");
 
     expect((await add(owner, "buy_in", 20)).ok, "owner buy-in failed");
-    expect((await add(owner, "buy_in", 10, "Smoke Guest")).ok, "guest buy-in failed");
+    expect((await api("/api/poker/live-session/request", { jar: guest, method: "POST", body: { action: "buy_in", amount: 0 } })).status === 400, "zero buy-in request was accepted");
+    const reqBuyIn = await api("/api/poker/live-session/request", { jar: guest, method: "POST", body: { action: "buy_in", amount: 10 } });
+    expect(reqBuyIn.status === 201, `member request failed ${reqBuyIn.status}`);
+    const reqDismiss = await api("/api/poker/live-session/request", { jar: guest, method: "POST", body: { action: "cash_out", amount: 0 } });
+    expect(reqDismiss.status === 201, "second member request failed");
+    const roleWithReqs = await (await api("/api/poker/live-session/role", { jar: owner })).json();
+    expect(roleWithReqs.requests.length === 2, `expected 2 pending requests, got ${roleWithReqs.requests.length}`);
+    const approved = await api(`/api/poker/live-session/requests/${roleWithReqs.requests[0].id}/approve`, { jar: owner, method: "POST" });
+    expect(approved.ok, "host could not approve request");
+    const dismissed = await api(`/api/poker/live-session/requests/${roleWithReqs.requests[1].id}/dismiss`, { jar: owner, method: "POST" });
+    expect(dismissed.ok && (await dismissed.json()).role.requests.length === 0, "host could not dismiss request");
     expect((await add(owner, "cash_out", 12)).ok, "owner cash-out failed");
     expect((await add(owner, "cash_out", 18, "Smoke Guest")).ok, "guest cash-out failed");
     expect((await api("/api/poker/live-session/end", { jar: owner, method: "POST" })).ok, "could not close");
 
     const role = await (await api("/api/poker/live-session/role", { jar: owner })).json();
-    expect(role.status === "ended" && role.bankName === "Smoke Guest" && Number.isInteger(role.nightId), `role ${JSON.stringify(role)}`);
+    expect(role.status === "ended" && role.bankName === "Smoke Guest" && role.stakes === "5c/10c" && Number.isInteger(role.nightId), `role ${JSON.stringify(role)}`);
     const night = role.nightId;
+    const savedNotes = await (await api("/api/clubs/current/night-notes", { jar: owner })).json();
+    expect(Object.values(savedNotes.stakes ?? {}).includes("5c/10c"), `night notes did not carry stakes: ${JSON.stringify(savedNotes.stakes)}`);
+    expect((await api(`/api/clubs/current/nights/${night}/stakes`, { jar: owner, method: "PUT", body: { stakes: "10c/20c" } })).ok, "host/admin could not update night stakes");
 
     const before = await (await settlement(guest, night)).json();
     const pat = before.lines.find((line) => line.name === "Pat Imported");
@@ -1111,9 +1137,12 @@ await check("a live cash game: seat players, buy in, cash out, change an entry w
   await tap('[data-testid="tab-record"]');
   await tap('[data-testid="record-cash"]');
   await visible('[data-testid="button-run-it-back"]');
+  await tap('[data-testid="cash-stakes-5c/10c"]');
   for (const name of ["Ann", "Bo"]) await tap(`[data-testid="seat-${name}"]`);
   await tap('[data-testid="button-start-game"]');
   await visible('[data-testid="live-table"]');
+  await visible('[data-testid="badge-live-stakes"]');
+  expect((await page.$eval('[data-testid="badge-live-stakes"]', (n) => n.textContent)) === "5c/10c", "live felt missed stakes badge");
   await visible('[data-testid="live-player-Bo"]');
   await tap('[data-testid="rebuy-Ann"]');
   await waitForText(/2 buy-ins/);
@@ -1197,10 +1226,29 @@ await check("a live tournament with top-ups and knockouts saves its prizes", asy
   await home();
   await tap('[data-testid="tab-record"]');
   await tap('[data-testid="record-tournament"]');
+  await fill('[data-testid="input-custom-buyin"]', "12.50");
+  await fill('[data-testid="input-custom-bounty"]', "2.50");
+  await fill('[data-testid="input-custom-topup"]', "7.50");
+  await tap('[data-testid="seg-custom"]');
+  await visible('[data-testid="box-custom-split"]');
+  await fill('[data-testid="input-share-first"]', "60");
+  await fill('[data-testid="input-share-second"]', "40");
+  await fill('[data-testid="input-share-third"]', "0");
+  await tap('[data-testid="stack-10000"]');
+  await tap('[data-testid="clock-turbo"]');
   await tap('[data-testid="topup-10"]');
+  await tap('[data-testid="bounty-0"]');
+  await page.evaluate(() => [...document.querySelectorAll("button.chip")].find((b) => b.textContent === "$10")?.click());
   for (const name of ["Ann", "Bo", "Cy"]) await tap(`[data-testid="seat-${name}"]`);
   await tap('[data-testid="button-start-game"]');
   await visible('[data-testid="list-still-in"]');
+  await visible('[data-testid="card-blind-clock"]');
+  await visible('[data-testid="text-avg-stack"]');
+  await tap('[data-testid="button-clock-next"]');
+  await page.waitForFunction(() => /50\/100/.test(document.querySelector('[data-testid="text-clock-blinds"]')?.textContent ?? ""), { timeout: 10000 });
+  await tap('[data-testid="button-room-display"]');
+  await visible('[data-testid="room-display"]');
+  await tap('[data-testid="button-close-room"]');
   await tap('[data-testid="topup-Ann"]');
   for (const name of ["Cy", "Bo", "Vera Viewer"]) {
     await tap(`[data-testid="bust-${name}"]`);
@@ -1216,6 +1264,7 @@ await check("a live tournament with top-ups and knockouts saves its prizes", asy
   const saved = dash.tournaments.find((t) => t.title !== "Browse Freezeout");
   // New games default to a $10 buy-in.
   expect(saved && saved.totalCollected === 50, `expected 4 x $10 + one $10 top-up, got ${saved?.totalCollected}`);
+  expect(saved && saved.startingStack === 10000, `expected startingStack 10000, got ${saved?.startingStack}`);
   const ann = saved.results.find((r) => r.player === "Ann");
   expect(ann.finishPlace === 1 && ann.topUp === true && ann.knockouts === 3, `Ann's result: ${JSON.stringify(ann)}`);
 });

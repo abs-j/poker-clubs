@@ -17,7 +17,8 @@ import { buildTournamentEvent, validateTournament } from "../lib/tournament-nati
 import { addJackpotDeposit, deleteJackpotDeposit, deleteJackpotPayout, setNightJackpot, updateJackpotPayout } from "../lib/club-sessions";
 import { AiNotesError, MAX_NOTES_CHARS, readNightWithAi } from "../lib/ai-notes";
 import { getClubAiConfig, getClubAiStatus, updateClubAi } from "../lib/club-ai";
-import { loadClubDashboard, cleanNightNote, clubJackpot, commitImport, deleteNight, listNightNotes, recordManualNight, setNightNote, JackpotInputError, listClubNights, loadJackpotPayoutsForExport, loadNightsForExport, previewImport, recordJackpotPayout, setLedgerResolution, undoImport, updateNight } from "../lib/club-sessions";
+import { loadClubDashboard, cleanNightNote, clubJackpot, commitImport, deleteNight, listNightNotes, listNightStakes, recordManualNight, setNightNote, setNightStakes, JackpotInputError, listClubNights, loadJackpotPayoutsForExport, loadNightsForExport, previewImport, recordJackpotPayout, setLedgerResolution, undoImport, updateNight } from "../lib/club-sessions";
+import { cleanStakes } from "../lib/live-ledger-utils";
 import { loadGameTools } from "../lib/game-tools";
 import { parseResolution } from "../lib/night-balance";
 import { nightsToCsv, tournamentsToCsv } from "../lib/export-csv";
@@ -561,12 +562,18 @@ router.patch("/clubs/current/sessions/:id", requireMemberSession, async (req, re
     return;
   }
   const bank = body.bank === undefined ? undefined : typeof body.bank === "string" && body.bank.trim() ? body.bank.trim().slice(0, 40) : null;
+  const stakes = body.stakes === undefined ? undefined : cleanStakes(body.stakes);
+  if (stakes === undefined && body.stakes !== undefined) {
+    res.status(400).json({ error: "Keep the stakes under 32 characters." });
+    return;
+  }
   const outcome = await updateNight(clubId, id, {
     date: night.date,
     players: toNightPlayers(night.players),
     jackpotCents: night.jackpotCents,
     notes,
     bankName: bank,
+    stakes,
     by: actor.name,
   });
   if (outcome === "missing") {
@@ -703,12 +710,18 @@ router.post("/clubs/current/nights", requireAdminSession, async (req, res): Prom
     return;
   }
   const bankName = typeof body.bank === "string" && body.bank.trim() ? body.bank.trim().slice(0, 40) : null;
+  const stakes = cleanStakes(body.stakes);
+  if (stakes === undefined) {
+    res.status(400).json({ error: "Keep the stakes under 32 characters." });
+    return;
+  }
   const result = await recordManualNight(adminClubId(res), {
     date: night.date,
     notes,
     resolution,
     jackpotCents: night.jackpotCents,
     bankName,
+    stakes,
     createdBy: res.locals.adminSession?.memberName ?? res.locals.memberSession?.memberName ?? "admin",
     players: toNightPlayers(night.players),
   });
@@ -720,16 +733,47 @@ router.post("/clubs/current/nights", requireAdminSession, async (req, res): Prom
   res.status(201).json(result);
 });
 
-/** Notes for every night, by game number (the numbering the Games cards use). Visible to members. */
+/** Notes and stakes for every night, by game number (the numbering the Games cards use). Visible to members. */
 router.get("/clubs/current/night-notes", requireMemberSession, async (_req, res): Promise<void> => {
   const clubId = memberClubId(res);
-  const [byId, numbers] = await Promise.all([listNightNotes(clubId), recordedSessionNumbers(clubId)]);
+  const [byId, stakesById, numbers] = await Promise.all([listNightNotes(clubId), listNightStakes(clubId), recordedSessionNumbers(clubId)]);
   const notes: Record<number, string> = {};
   for (const [id, note] of Object.entries(byId)) {
     const number = numbers.get(Number(id));
     if (number !== undefined) notes[number] = note;
   }
-  res.json({ notes });
+  const stakes: Record<number, string> = {};
+  for (const [id, label] of Object.entries(stakesById)) {
+    const number = numbers.get(Number(id));
+    if (number !== undefined) stakes[number] = label;
+  }
+  res.json({ notes, stakes });
+});
+
+router.put("/clubs/current/nights/:id/stakes", requireMemberSession, async (req, res): Promise<void> => {
+  const actor = ledgerActor(res);
+  const id = nightId(req.params.id);
+  if (!actor || id === null) {
+    res.status(id === null ? 400 : 401).json({ error: id === null ? "Invalid night." : "Member authentication required." });
+    return;
+  }
+  const clubId = memberClubId(res);
+  const current = await loadNightForEdit(clubId, id, actor);
+  if (!current) {
+    res.status(404).json({ error: "That night no longer exists." });
+    return;
+  }
+  if (!current.canEdit) {
+    res.status(403).json({ error: "Only the bank, the host or an admin can change the stakes." });
+    return;
+  }
+  const stakes = cleanStakes((req.body ?? {}).stakes);
+  if (stakes === undefined) {
+    res.status(400).json({ error: "Keep the stakes under 32 characters." });
+    return;
+  }
+  await setNightStakes(clubId, id, stakes);
+  res.json({ id, stakes });
 });
 
 router.put("/clubs/current/nights/:id/notes", requireAdminSession, async (req, res): Promise<void> => {

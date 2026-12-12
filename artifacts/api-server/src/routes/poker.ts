@@ -21,6 +21,7 @@ import { resolveAttributedPlayer } from "../lib/live-activity-player";
 import {
   addEntriesFromNotes,
   createLiveActivityEvent,
+  createLiveSessionRequest,
   deleteLiveActivityEvent,
   getLiveActivityHistory,
   getLiveActivitySnapshot,
@@ -30,8 +31,10 @@ import {
   LiveSessionInputError,
   liveSessionRole,
   reopenLiveSession,
+  resolveLiveSessionRequest,
   setLiveSessionBank,
   setLiveSessionHost,
+  setLiveSessionStakes,
   startLiveSession,
   updateLiveActivityEvent,
 } from "../lib/live-activity";
@@ -105,8 +108,8 @@ router.post("/poker/live-activity", requireMemberSession, async (req, res): Prom
   res.removeHeader("ETag");
   res.removeHeader("Last-Modified");
   const parsed = CreatePokerLiveActivityBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Enter a positive amount and choose a valid activity type." });
+  if (!parsed.success || parsed.data.amount < 0 || (parsed.data.action === "buy_in" && parsed.data.amount <= 0)) {
+    res.status(400).json({ error: "Enter a valid amount (above zero for buy-ins) and choose a valid activity type." });
     return;
   }
 
@@ -150,9 +153,9 @@ router.patch(
     res.removeHeader("ETag");
     res.removeHeader("Last-Modified");
     const parsed = UpdatePokerLiveActivityBody.safeParse(req.body);
-    if (!parsed.success || !parsed.data.comment.trim()) {
+    if (!parsed.success || !parsed.data.comment.trim() || parsed.data.amount < 0 || (parsed.data.action === "buy_in" && parsed.data.amount <= 0)) {
       res.status(400).json({
-        error: "Enter a positive amount, choose a valid activity type, and provide an edit reason.",
+        error: "Enter a valid amount (above zero for buy-ins), choose a valid activity type, and provide an edit reason.",
       });
       return;
     }
@@ -204,10 +207,12 @@ router.post("/poker/live-session/start", requireMemberSession, async (req, res):
       res.status(401).json({ error: "Member authentication required." });
       return;
     }
-    // An optional { date: "YYYY-MM-DD" } starts a night for a past day; without it the night is tonight's.
+    // An optional { date, stakes, bank } starts a night; without date it is tonight's.
     const date = typeof req.body?.date === "string" ? req.body.date : undefined;
     res.status(201).json(
-      StartPokerLiveSessionResponse.parse(await startLiveSession(session.memberName, memberClubId(res), date)),
+      StartPokerLiveSessionResponse.parse(
+        await startLiveSession(session.memberName, memberClubId(res), date, req.body?.stakes, req.body?.bank),
+      ),
     );
   } catch (error) {
     req.log.error({ err: error }, "Unable to start live poker session");
@@ -311,6 +316,66 @@ router.put("/poker/live-session/bank", requireMemberSession, async (req, res): P
     req.log.error({ err: error }, "Unable to set the bank");
     const message = error instanceof Error ? error.message : "Unable to set the bank.";
     const status = refused(error) ?? (message.includes("not on this club") || message.includes("Start a night") ? 400 : 502);
+    res.status(status).json({ error: message });
+  }
+});
+
+router.put("/poker/live-session/stakes", requireMemberSession, async (req, res): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  const actor = ledgerActor(res);
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  try {
+    res.json(await setLiveSessionStakes(actor, memberClubId(res), req.body?.stakes));
+  } catch (error) {
+    req.log.error({ err: error }, "Unable to set the stakes");
+    const message = error instanceof Error ? error.message : "Unable to set the stakes.";
+    const status = refused(error) ?? (error instanceof LiveSessionInputError ? 400 : 502);
+    res.status(status).json({ error: message });
+  }
+});
+
+router.post("/poker/live-session/request", requireMemberSession, async (req, res): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  const session = res.locals.memberSession as { memberName: string | null };
+  if (!session?.memberName) {
+    res.status(401).json({ error: "Claim your name in the club before sending a request." });
+    return;
+  }
+  const action = req.body?.action === "cash_out" ? "cash_out" : req.body?.action === "buy_in" ? "buy_in" : null;
+  const amount = Number(req.body?.amount);
+  if (!action || !Number.isFinite(amount) || (action === "buy_in" ? amount <= 0 : amount < 0)) {
+    res.status(400).json({ error: action === "cash_out" ? "Enter zero or a positive cash-out amount." : "Enter a positive amount." });
+    return;
+  }
+  try {
+    res.status(201).json(await createLiveSessionRequest(session.memberName, memberClubId(res), action, amount));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not send request.";
+    res.status(error instanceof LiveSessionInputError ? 400 : 502).json({ error: message });
+  }
+});
+
+router.post("/poker/live-session/requests/:id/:decision", requireMemberSession, async (req, res): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  const actor = ledgerActor(res);
+  if (!actor) {
+    res.status(401).json({ error: "Member authentication required." });
+    return;
+  }
+  const id = Number(req.params.id);
+  const decision = req.params.decision === "approve" ? "approve" : req.params.decision === "dismiss" ? "dismiss" : null;
+  if (!Number.isInteger(id) || id <= 0 || !decision) {
+    res.status(400).json({ error: "Invalid request." });
+    return;
+  }
+  try {
+    res.json(await resolveLiveSessionRequest(actor, memberClubId(res), id, decision));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not update request.";
+    const status = refused(error) ?? (error instanceof LiveSessionInputError ? 400 : 502);
     res.status(status).json({ error: message });
   }
 });

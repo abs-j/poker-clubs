@@ -5,12 +5,15 @@ import { checkScheduleInput, nextOccurrence, sortRsvps } from "./schedule-rules.
 const now = new Date("2026-12-11T09:00:00Z");
 
 test("schedule input is checked and tidied", () => {
-  const ok = checkScheduleInput({ startsAt: "2026-12-12T09:00:00Z", buyIn: "$20", seats: "9", repeat: "weekly", title: "  Friday   night ", kind: "tournament" }, now);
+  const ok = checkScheduleInput({ startsAt: "2026-12-12T09:00:00Z", buyIn: "$20", seats: "9", repeat: "weekly", title: "  Friday   night ", kind: "tournament", stakes: " 5c/10c " }, now);
   assert.equal(ok.value.buyInCents, 2000);
   assert.equal(ok.value.seats, 9);
   assert.equal(ok.value.repeat, "weekly");
   assert.equal(ok.value.title, "Friday night");
   assert.equal(ok.value.kind, "tournament");
+  assert.equal(ok.value.stakes, null);
+  const cash = checkScheduleInput({ startsAt: "2026-12-12T09:00:00Z", kind: "cash", stakes: " 5c/10c " }, now);
+  assert.equal(cash.value.stakes, "5c/10c");
   assert.match(checkScheduleInput({ startsAt: "nope" }, now).error, /date/);
   assert.match(checkScheduleInput({ startsAt: "2026-12-01T09:00:00Z" }, now).error, /passed/);
   assert.match(checkScheduleInput({ startsAt: "2026-12-12T09:00:00Z", seats: 1 }, now).error, /Seats/);

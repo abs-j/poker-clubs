@@ -5,7 +5,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, ChevronRight, CircleDot, Layers, LoaderCircle, Plus, Search, Trophy, X, type LucideIcon } from "lucide-react";
 import { AvatarArt, isPresetId } from "@/components/avatar-art";
 import { avatarImageUrl, avatarKey, type MemberAvatar } from "@/lib/avatars";
-import { errorText, firstName, initials, nameHue, samePerson } from "./format";
+import { currencySymbol } from "@/lib/club-format";
+import { cleanMoneyInput, errorText, firstName, initials, money, nameHue, samePerson } from "./format";
 import { matchName } from "@/lib/regulars";
 import { isTab, useNav, type Tab } from "./nav";
 
@@ -389,10 +390,207 @@ export function MoneyInput({ value, onChange, id, label, big = false, testId, au
         autoComplete="off"
         placeholder="0"
         value={value}
-        onChange={(event) => onChange(event.target.value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1"))}
+        onChange={(event) => onChange(cleanMoneyInput(event.target.value))}
         className={`field num ${big ? "disp h-[68px] text-center text-[32px] font-bold" : ""}`}
       />
     </>
+  );
+}
+
+/** Quick-tap preset amounts paired with an inline custom decimal input (works for $0.05 up to high stakes). */
+export function AmountField({
+  label,
+  presets,
+  preset,
+  custom,
+  onPreset,
+  onCustom,
+  allowNone = false,
+  chipTestPrefix,
+  customTestId,
+  placeholder,
+}: {
+  label: string;
+  presets: number[];
+  preset: number;
+  custom: string;
+  onPreset: (value: number) => void;
+  onCustom: (next: string) => void;
+  allowNone?: boolean;
+  chipTestPrefix?: string;
+  customTestId?: string;
+  placeholder?: string;
+}) {
+  const active = custom ? Number(custom) || 0 : preset;
+  const usingCustom = custom.trim() !== "";
+  return (
+    <div>
+      <div className="flex min-h-[48px] items-center justify-between gap-3 py-1.5">
+        <span className="lbl">{label}</span>
+        <span className="disp num text-xl font-bold">{allowNone && active === 0 ? "None" : money(active || 0)}</span>
+      </div>
+      <div className="flex flex-wrap gap-2 pb-3">
+        {presets.map((value) => (
+          <button
+            key={value}
+            type="button"
+            className="chip"
+            data-testid={chipTestPrefix ? `${chipTestPrefix}-${value}` : undefined}
+            aria-pressed={!usingCustom && preset === value}
+            onClick={() => {
+              onPreset(value);
+              onCustom("");
+            }}
+          >
+            {value === 0 && allowNone ? "None" : money(value)}
+          </button>
+        ))}
+        <input
+          aria-label={`Custom ${label.toLowerCase()}`}
+          data-testid={customTestId}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder={placeholder ?? `Custom ${currencySymbol()}`}
+          value={custom}
+          onChange={(event) => onCustom(cleanMoneyInput(event.target.value))}
+          className={`field h-9 w-28 flex-none rounded-full border-dashed px-3 py-0 text-sm ${usingCustom ? "border-lime/60 bg-lime/[0.08] text-lime" : ""}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+export const STAKES_PRESETS = ["5c/10c", "10c/20c", "25c/50c", "$1/$2", "$5/$10", "$10/$20"] as const;
+
+/** Quick-tap stakes / blinds presets paired with a free-form input (e.g. "5/10", "10c/20c", "$1/$2 PLO"). */
+export function StakesField({
+  value,
+  onChange,
+  label = "Stakes / blinds",
+  placeholder = "Or custom (e.g. 5/10, $1/$2 PLO)",
+  testId = "input-stakes",
+  chipPrefix = "stakes",
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  label?: string;
+  placeholder?: string;
+  testId?: string;
+  chipPrefix?: string;
+}) {
+  const clean = value.trim();
+  return (
+    <div>
+      <div className="flex min-h-[40px] items-center justify-between gap-3 py-1">
+        <span className="lbl">{label}</span>
+        <span className={`text-sm font-semibold ${clean ? "text-lime" : "text-muted-foreground"}`}>{clean || "Optional"}</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5 pb-2.5">
+        {STAKES_PRESETS.map((preset) => {
+          const active = clean === preset;
+          return (
+            <button
+              key={preset}
+              type="button"
+              className="chip"
+              data-testid={`${chipPrefix}-${preset}`}
+              aria-pressed={active}
+              onClick={() => onChange(active ? "" : preset)}
+            >
+              {preset}
+            </button>
+          );
+        })}
+      </div>
+      <input
+        type="text"
+        className="field"
+        data-testid={testId}
+        aria-label={label}
+        maxLength={32}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+      />
+    </div>
+  );
+}
+
+export type PrizeShares = { first: number; second: number; third: number };
+export const SPLIT_PRESETS: Array<{ id: "top3" | "top2" | "winner"; label: string; shares: PrizeShares }> = [
+  { id: "top3", label: "Top 3", shares: { first: 50, second: 30, third: 20 } },
+  { id: "top2", label: "Top 2", shares: { first: 65, second: 35, third: 0 } },
+  { id: "winner", label: "Winner", shares: { first: 100, second: 0, third: 0 } },
+];
+
+export function matchSplitPreset(shares: PrizeShares): "top3" | "top2" | "winner" | "custom" {
+  return (
+    SPLIT_PRESETS.find(
+      (p) => p.shares.first === shares.first && p.shares.second === shares.second && p.shares.third === shares.third,
+    )?.id ?? "custom"
+  );
+}
+
+/** Quick prize-split presets plus a Custom percentage breakdown for 1st, 2nd and 3rd. */
+export function PrizeSplitPicker({ shares, onChange }: { shares: PrizeShares; onChange: (next: PrizeShares) => void }) {
+  const matched = matchSplitPreset(shares);
+  const [customOpen, setCustomOpen] = useState(matched === "custom");
+  const active = customOpen || matched === "custom" ? "custom" : matched;
+  const total = shares.first + shares.second + shares.third;
+  const bad = total <= 0 || total > 100;
+  const setPart = (key: keyof PrizeShares, raw: string) => {
+    const digits = raw.replace(/\D/g, "");
+    const value = digits === "" ? 0 : Math.min(100, Number(digits));
+    onChange({ ...shares, [key]: value });
+  };
+  return (
+    <div>
+      <Seg
+        value={active}
+        onChange={(id) => {
+          if (id === "custom") {
+            setCustomOpen(true);
+            return;
+          }
+          const found = SPLIT_PRESETS.find((p) => p.id === id);
+          if (found) {
+            setCustomOpen(false);
+            onChange({ ...found.shares });
+          }
+        }}
+        label="Prize split"
+        options={[...SPLIT_PRESETS.map((p) => ({ id: p.id, label: p.label })), { id: "custom" as const, label: "Custom" }]}
+      />
+      {active === "custom" && (
+        <div className="mt-3" data-testid="box-custom-split">
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { key: "first", label: "1st %", testId: "input-share-first" },
+                { key: "second", label: "2nd %", testId: "input-share-second" },
+                { key: "third", label: "3rd %", testId: "input-share-third" },
+              ] as const
+            ).map((field) => (
+              <label key={field.key} className="text-xs font-semibold text-muted-foreground">
+                {field.label}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  data-testid={field.testId}
+                  value={String(shares[field.key])}
+                  onChange={(event) => setPart(field.key, event.target.value)}
+                  className="field num mt-1 text-center"
+                />
+              </label>
+            ))}
+          </div>
+          <p className={`mt-2 text-xs ${bad ? "font-semibold text-coral" : "text-muted-foreground"}`}>
+            {total > 100 ? `Total is ${total}% — keep it at 100% or less.` : total <= 0 ? "Give at least one place a share above 0%." : `Total ${total}%${total < 100 ? " (split proportionally among those places)" : ""}`}
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 

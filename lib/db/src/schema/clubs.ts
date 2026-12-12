@@ -142,6 +142,8 @@ export const clubSessions = pgTable(
     notes: text("notes"),
     /** The player holding the cash for this night. The bank, the host and admins may edit the night and tick settlements. */
     bankName: text("bank_name"),
+    /** Optional game type / stakes label, e.g. "5c/10c", "10/20", "$1/$2 PLO". */
+    stakes: text("stakes"),
     createdBy: text("created_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -344,6 +346,8 @@ export const scheduledGames = pgTable(
     location: text("location"),
     /** The usual buy-in, in cents, or null when not set. */
     buyInCents: integer("buy_in_cents"),
+    /** Optional stakes / blinds label for cash games, e.g. "5c/10c", "$1/$2". */
+    stakes: text("stakes"),
     note: text("note"),
     /** "none", "weekly" or "fortnightly". */
     repeat: varchar("repeat", { length: 16 }).notNull().default("none"),

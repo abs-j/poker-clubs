@@ -47,6 +47,7 @@ async function upcoming(clubId: number, me: string | null) {
       title: game.title,
       location: game.location,
       buyIn: game.buyInCents ? game.buyInCents / 100 : null,
+      stakes: game.stakes ?? null,
       note: game.note,
       repeat: game.repeat,
       seats: game.seats,

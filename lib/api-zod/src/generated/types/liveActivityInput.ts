@@ -9,7 +9,7 @@ import type { LiveActivityInputAction } from './liveActivityInputAction';
 
 export interface LiveActivityInput {
   action: LiveActivityInputAction;
-  /** @exclusiveMinimum 0 */
+  /** @minimum 0 */
   amount: number;
   /**
      * Optional player receiving the attribution; the authenticated member remains the audit actor.

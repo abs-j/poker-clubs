@@ -171,7 +171,7 @@ export const LiveActivityInputAction = {
 
 export interface LiveActivityInput {
   action: LiveActivityInputAction;
-  /** @exclusiveMinimum 0 */
+  /** @minimum 0 */
   amount: number;
   /**
      * Optional player receiving the attribution; the authenticated member remains the audit actor.
@@ -196,7 +196,7 @@ export const LiveActivityUpdateAction = {
 
 export interface LiveActivityUpdate {
   action: LiveActivityUpdateAction;
-  /** @exclusiveMinimum 0 */
+  /** @minimum 0 */
   amount: number;
   /**
      * Optional player receiving the attribution; the authenticated member remains the audit actor.
