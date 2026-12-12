@@ -3,9 +3,10 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
-import { Check, Copy, Plus, Share2 } from "lucide-react";
+import { Check, Copy, Plus, Search, Share2 } from "lucide-react";
 import { accountApi, inviteLink, type InviteRow, type MemberRow } from "@/lib/account-api";
 import { pointsExamples } from "@/lib/points";
+import { looksLikeJunk, suggestDuplicates, type PersonRow } from "@/lib/admin-people";
 import { useClubSettings, type PresetChoice } from "@/components/club-settings-context";
 import { MergeNames } from "@/components/merge-names";
 import { SettleHistory } from "@/components/settle-history";
@@ -19,6 +20,7 @@ import { Avatar, Card, ErrorLine, SectionTitle, Seg, Sheet, SkeletonList, SubHea
 
 const ROLE_LABEL = { owner: "Owner", admin: "Admin", member: "Member" } as const;
 const MEMBERS_KEY = ["club-members"];
+const OVERVIEW_KEY = ["admin-overview"];
 
 export function MembersScreen() {
   const club = useClub();
@@ -30,12 +32,24 @@ export function MembersScreen() {
   const [picked, setPicked] = useState<MemberRow | null>(null);
   const [newName, setNewName] = useState("");
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [find, setFind] = useState("");
   const isOwner = club.role === "owner";
   const members = query.data?.members ?? [];
-  const withAccount = members.filter((m) => m.role);
-  const noAccount = members.filter((m) => !m.role);
+  const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: () => accountApi.adminOverview(), enabled: club.isAdmin, retry: false });
+  // Games per name come from the standings the app already has.
+  const people = useMemo<PersonRow[]>(
+    () => members.map((m) => ({ playerId: m.playerId, name: m.name, role: m.role, played: club.allTime.find((row) => samePerson(row.name, m.name))?.games ?? 0 })),
+    [members, club.allTime],
+  );
+  const playedBy = new Map(people.map((person) => [person.playerId, person]));
+  const dupes = club.isAdmin ? suggestDuplicates(people).length : 0;
+  const needle = find.trim().toLowerCase();
+  const matches = (m: MemberRow) => !needle || m.name.toLowerCase().includes(needle);
+  const withAccount = members.filter((m) => m.role && matches(m));
+  const noAccount = members.filter((m) => !m.role && matches(m));
   const reload = async () => {
     await client.invalidateQueries({ queryKey: MEMBERS_KEY });
+    await client.invalidateQueries({ queryKey: OVERVIEW_KEY });
   };
   const act = (work: () => Promise<unknown>, done?: string) =>
     run(async () => {
@@ -47,6 +61,7 @@ export function MembersScreen() {
 
   const row = (member: MemberRow) => {
     const self = samePerson(member.name, club.me);
+    const person = playedBy.get(member.playerId);
     const canClaim = !member.role && !club.account?.clubs.find((c) => c.slug === club.account?.active)?.playerName;
     return (
       <button
@@ -62,8 +77,10 @@ export function MembersScreen() {
           <span className="block truncate text-xs text-muted-foreground">
             {member.role ? ROLE_LABEL[member.role] : "No account yet"}
             {club.isAdmin && member.email ? ` · ${member.email}` : ""}
+            {club.isAdmin && person ? ` · ${person.played === 0 ? "no games" : plural(person.played, "game")}` : ""}
           </span>
         </span>
+        {club.isAdmin && person && looksLikeJunk(person) && <span className="text-xs font-bold text-gold">CHECK NAME</span>}
         {member.role === "owner" && <span className="text-xs font-bold text-gold">OWNER</span>}
         {member.role === "admin" && <span className="text-xs font-bold text-violet">ADMIN</span>}
         {canClaim && <span className="text-xs font-semibold text-lime">That's me?</span>}
@@ -77,6 +94,12 @@ export function MembersScreen() {
     <div className="screen-enter pb-12">
       <SubHeader title="Members" />
       <div className="px-4">
+        {members.length > 8 && (
+          <div className="relative mt-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <input type="search" className="field pl-10" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search names" aria-label="Search members" data-testid="input-members-search" />
+          </div>
+        )}
         {query.isLoading ? (
           <SkeletonList rows={6} />
         ) : (
@@ -102,8 +125,21 @@ export function MembersScreen() {
                   <Plus className="h-4 w-4" />Add
                 </button>
               </div>
-              <button type="button" className="mt-3 text-sm font-semibold text-lime" onClick={() => setMergeOpen(true)} data-testid="button-open-merge">Merge two names for the same person</button>
+              <button type="button" className="mt-3 text-left text-sm font-semibold text-lime" onClick={() => setMergeOpen(true)} data-testid="button-open-merge">Merge two names for the same person{dupes > 0 ? ` (${dupes} possible ${dupes === 1 ? "duplicate" : "duplicates"})` : ""}</button>
             </Card>
+            {(overview.data?.activity.length ?? 0) > 0 && (
+              <>
+                <SectionTitle>Recent admin activity</SectionTitle>
+                <Card className="overflow-hidden py-1" testId="list-admin-activity">
+                  {overview.data!.activity.slice(0, 8).map((entry) => (
+                    <div key={entry.id} className="border-b border-white/5 px-4 py-2.5 last:border-b-0">
+                      <p className="text-[13px]">{entry.detail}</p>
+                      <p className="text-[11px] text-muted-foreground">{new Date(entry.at).toLocaleString()}</p>
+                    </div>
+                  ))}
+                </Card>
+              </>
+            )}
           </>
         )}
         <ErrorLine text={error} />
@@ -162,7 +198,7 @@ export function MembersScreen() {
 
       <Sheet open={mergeOpen} onClose={() => setMergeOpen(false)} title="Merge names" line="Move one name's results onto another. This can't be undone." testId="sheet-merge">
         <div className="mt-3">
-          <MergeNames names={members.map((m) => m.name)} mine={club.me} onMerged={() => { void club.refresh(); setMergeOpen(false); toast("Names merged"); }} />
+          <MergeNames people={people} mine={club.me} onMerged={() => { void club.refresh(); setMergeOpen(false); toast("Names merged"); }} />
         </div>
       </Sheet>
     </div>

@@ -6,6 +6,7 @@ import { Camera, Check, Plus, Wand2 } from "lucide-react";
 import { accountApi, type RecordBalanceChoice } from "@/lib/account-api";
 import { clubToday } from "@/lib/club-format";
 import { parseNightNotes } from "@/lib/night-notes";
+import { firstGameFlags, type PersonRow } from "@/lib/admin-people";
 import { useClub } from "../data";
 import { errorText, firstName, money, netTone, round2, samePerson } from "../format";
 import { useNav } from "../nav";
@@ -38,6 +39,7 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
   const [taker, setTaker] = useState("");
   const [reading, setReading] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
+  const [dismissed, setDismissed] = useState<string[]>([]);
 
   useEffect(() => {
     const night = existing.data;
@@ -78,6 +80,14 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
   };
 
   const list = rows ?? [];
+  // A name about to get its first game that looks like someone with history is probably a misspelling.
+  const people = useMemo<PersonRow[]>(() => club.allTime.map((row, index) => ({ playerId: index, name: row.name, role: null, played: row.games })), [club.allTime]);
+  const flags = useMemo(
+    () => (editing ? [] : firstGameFlags(list.map((r) => r.name), people).filter((flag) => !dismissed.includes(flag.name.toLowerCase()))),
+    [editing, list, people, dismissed],
+  );
+  const swapName = (from: string, to: string) =>
+    setRows((current) => (current ?? []).map((r) => (r.name.trim().toLowerCase() === from.toLowerCase() ? { ...r, name: to } : r)));
   const totals = useMemo(() => {
     const inn = round2(list.reduce((sum, r) => sum + num(r.buyIn), 0));
     const out = round2(list.reduce((sum, r) => sum + num(r.cashOut) + num(r.adjustment), 0));
@@ -165,6 +175,23 @@ export function NotesScreen({ nightId }: { nightId?: number }) {
             <StakesField value={stakes} onChange={setStakes} testId="input-night-stakes" chipPrefix="night-stakes" />
           </div>
         </Card>
+
+        {flags.length > 0 && (
+          <Card className="mt-3 border-gold/30 p-4" testId="card-name-flags">
+            <p className="text-sm font-bold">Check these names</p>
+            <div className="mt-2 grid gap-3">
+              {flags.map((flag) => (
+                <div key={flag.name} className="text-xs leading-5 text-muted-foreground" data-testid={`flag-name-${flag.name.toLowerCase()}`}>
+                  <p><b className="text-foreground">{flag.name}</b> {flag.isNew ? "is new here" : "has no games yet"} and looks like {flag.matches.map((m) => `${m.name} (${m.played} ${m.played === 1 ? "game" : "games"})`).join(" or ")}. A misspelling becomes a separate person.</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {flag.matches.map((m) => <button key={m.playerId} type="button" className="chip" onClick={() => swapName(flag.name, m.name)}>Use {firstName(m.name)}</button>)}
+                    <button type="button" className="chip" onClick={() => setDismissed((v) => [...v, flag.name.toLowerCase()])}>Different person</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
 
         {list.length > 0 && (
           <>
