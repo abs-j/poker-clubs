@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, BarChart3, BookOpen, ChevronRight, LineChart as TrendIcon, Trophy } from "lucide-react";
 import { accountApi } from "@/lib/account-api";
 import { buildPointsLeaderboard, type PointsRow } from "@/lib/points";
+import { totalWaiting } from "@/lib/settle-waiting";
 import { REGULAR_MIN_GAMES, REGULAR_MIN_RECENT, regularPlayers } from "@/lib/regulars";
 import { SETTLE_KEY, standingsFor, useClub, type Standing } from "../data";
 import { dayLabel, firstName, money, monthChip, monthTitle, nameKey, netTone, ordinal, placeColor, plural, samePerson } from "../format";
@@ -284,6 +285,7 @@ function SettleCards() {
     mine.oweCents > 0 && { label: "You owe", cents: mine.oweCents, entries: mine.owe, icon: ArrowUpRight, color: "#FF8A65", tint: "rgba(255,138,101,0.12)", to: (bank: string | null) => (bank ? `to ${firstName(bank)}` : "") },
     mine.owedCents > 0 && { label: "You're owed", cents: mine.owedCents, entries: mine.owed, icon: ArrowDownLeft, color: "#C8F560", tint: "rgba(200,245,96,0.12)", to: (bank: string | null) => (bank ? `from ${firstName(bank)}` : "") },
   ].filter(Boolean) as Array<{ label: string; cents: number; entries: typeof mine.owe; icon: typeof ArrowUpRight; color: string; tint: string; to: (bank: string | null) => string }>;
+  const waiting = totalWaiting(mine.owed);
   return (
     <div className="mt-3 grid gap-2" data-testid="card-settle-up">
       {blocks.map((block) => (
@@ -296,6 +298,12 @@ function SettleCards() {
             <span className="block truncate text-sm font-semibold">
               {block.entries.length === 1 ? `${dayLabel(block.entries[0].date)} ${block.to(block.entries[0].bank)}` : `Across ${block.entries.length} games`}
             </span>
+            {block.label === "You're owed" && waiting.length > 0 && (
+              <span className="mt-0.5 block truncate text-xs text-muted-foreground" data-testid="text-settle-waiting">
+                Waiting on {waiting.slice(0, 3).map((payer) => `${firstName(payer.name)} ${money(payer.cents / 100)}`).join(", ")}
+                {waiting.length > 3 ? ` +${waiting.length - 3} more` : ""}
+              </span>
+            )}
           </span>
           <span className="disp num text-lg font-bold" style={{ color: block.color }}>{money(block.cents / 100)}</span>
           <ChevronRight className="h-4 w-4 text-[#5C6270]" />
